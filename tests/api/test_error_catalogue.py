@@ -4,8 +4,8 @@ The frontend turns API refusals into Chinese by matching fixed phrases
 (``translateApiError`` in ``js/common/errors.js``), and ``error_messages.test.js``
 checks that every phrase *in its own list* translates. Nothing checked
 that the list still covered the API, so a raise site added later simply
-reached the screen in English — six of them had, by 2026-09-25, including
-one whose pattern had a typo and could never match.
+reached the screen in English. Six had, including one whose pattern had a
+typo and could never match.
 
 This reads the raise sites out of the AST rather than by grepping: the
 ones built across several lines or out of an f-string are exactly the
