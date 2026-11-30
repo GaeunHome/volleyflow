@@ -63,6 +63,32 @@ async function loaded(s) {
   return api;
 }
 
+test("creating a season remembers it and opens the season fees tab", async () => {
+  const api = load("organizer-settings.html");
+  api.rememberId("vf_club", "4");
+  el("g-start").value = "2031-09-29";
+  el("g-weekday").value = "1";
+  el("g-weeks").value = "1";
+  api.generateDates();
+  el("c-extra-name").value = "林書妤";
+  api.addExtraName();
+
+  const fetch = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async (url, options) => {
+    requests.push([new URL(url).pathname, options.method]);
+    return { ok: true, json: async () => ({ id: 8 }) };
+  };
+  try {
+    await api.createSeason();
+    assert.deepEqual(requests, [["/clubs/4/seasons", "POST"]]);
+    assert.equal(api.rememberedId("vf_org_season"), "8");
+    assert.equal(globalThis.location.href, "organizer-ledger.html#fee");
+  } finally {
+    globalThis.fetch = fetch;
+  }
+});
+
 test("本季 shows both prices and a season fee without the refunded night", async () => {
   const api = await loaded(season());
   const tiles = api.elements["price-tiles"].innerHTML;

@@ -10,6 +10,61 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { load } = require("./harness.js");
 
+test("settling without a preview exits before confirmation or a write", async () => {
+  const { settleSeason } = load("organizer-ledger.html");
+  const confirm = globalThis.confirm;
+  const fetch = globalThis.fetch;
+  globalThis.confirm = () => assert.fail("Settlement requests confirmation without a preview.");
+  globalThis.fetch = () => assert.fail("Settlement writes without a preview.");
+  try {
+    await settleSeason();
+  } finally {
+    globalThis.confirm = confirm;
+    globalThis.fetch = fetch;
+  }
+});
+
+test("the ledger opens its selected tab while settlement waits for its preview", async () => {
+  for (const [hash, selected] of [
+    ["", "dropin"],
+    ["#fee", "fee"],
+    ["#settle", "closing"],
+  ]) {
+    const api = load("organizer-ledger.html");
+    globalThis.location.hash = hash;
+    const panels = ["fee", "dropin", "closing"].map((name) => ({ id: `tab-${name}` }));
+    globalThis.document.querySelectorAll = (selector) => (selector === ".tab" ? panels : []);
+    const season = { id: 5, settled_at: null, members: [], games: [] };
+    let releasePreview;
+    const preview = new Promise((resolve) => {
+      releasePreview = resolve;
+    });
+    const fetch = globalThis.fetch;
+    globalThis.fetch = async (url) => {
+      if (url.endsWith("/settlement")) return preview;
+      return { ok: true, json: async () => (url.endsWith(`/seasons/${season.id}`) ? season : []) };
+    };
+
+    try {
+      await api.loadLedger(season.id);
+      await new Promise(setImmediate);
+      assert.equal(api.elements["ledger-tabs"].hidden, false);
+      assert.deepEqual(
+        panels.filter((panel) => !panel.hidden).map((panel) => panel.id),
+        [`tab-${selected}`]
+      );
+      assert.equal(api.elements["settle-btn"].disabled, true);
+
+      releasePreview({ ok: true, json: async () => ({ members: [] }) });
+      await new Promise(setImmediate);
+      assert.equal(api.elements["settle-btn"].disabled, false);
+    } finally {
+      releasePreview({ ok: false });
+      globalThis.fetch = fetch;
+    }
+  }
+});
+
 /** A club where Alice paid up front and is owed a refund, Bob still owes
  * his fee, and Carol is square. */
 function setup() {

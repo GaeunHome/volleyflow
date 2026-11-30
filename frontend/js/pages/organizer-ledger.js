@@ -31,7 +31,8 @@ function showTab(name) {
     el.hidden = el.id !== `tab-${name}`;
   });
 }
-if (location.hash === "#settle") showTab("closing");
+const ledgerTabFromHash = { "#settle": "closing", "#fee": "fee" };
+document.getElementById("settle-btn").disabled = true;
 
 showPageLoading(document.getElementById("no-season"));
 document.getElementById("ledger-tabs").hidden = true;
@@ -88,7 +89,6 @@ function setHasSeason(hasSeason) {
           { label: "建立第一季", href: "organizer-settings.html" }
         )
       : noClubYetHtml();
-  // Opens on 當天臨打; a #settle link wins.
   if (hasSeason) {
     const today = dateKey(new Date());
     // Until the last game has been played, 季末結算 is shown quieter than the
@@ -98,8 +98,7 @@ function setHasSeason(hasSeason) {
     const stillRunning = currentSeason.settled_at === null && !!last && last.date >= today;
     const closingTab = document.querySelector('#ledger-tabs [data-tab="closing"]');
     if (closingTab) closingTab.classList.toggle("quiet", stillRunning);
-    // 當天臨打 first: what this page is opened for most days.
-    showTab(location.hash === "#settle" ? "closing" : "dropin");
+    showTab(ledgerTabFromHash[location.hash] ?? "dropin");
   }
 }
 
@@ -111,6 +110,7 @@ const ledgerLoad = staleGuard();
  */
 function showSwitching() {
   ledgerLoad.take();
+  clearClosingPreview();
   document.getElementById("ledger-tabs").hidden = true;
   document.querySelectorAll(".tab").forEach((el) => {
     el.hidden = true;
@@ -125,6 +125,7 @@ document.getElementById("season-picker").addEventListener("change", showSwitchin
 async function loadLedger(seasonId) {
   // Two loads usually overlap; see staleGuard.
   const ticket = ledgerLoad.take();
+  clearClosingPreview();
   // What the screen knew when this read left; see localRevision.
   const askedAt = localRevision();
   const errorEl = document.getElementById("error");
@@ -151,9 +152,12 @@ async function loadLedger(seasonId) {
     if (!ledgerLoad.current(ticket)) return;
     // Older than the screen: painting it would undo a tap.
     if (currentSeason && currentSeason.id === season.id && localRevision() !== askedAt) return;
+    if (currentSeason?.id !== season.id) closingCash.clear();
     currentSeason = season;
+    clearClosingPreview();
     // Started alongside the balances; the two are independent.
     const settlementReady = fetchSettlement(season);
+    settlementRequest = settlementReady;
     await loadBalances(currentSeason);
     if (!ledgerLoad.current(ticket)) return;
     // The page goes up without waiting for the settlement preview, which
@@ -161,9 +165,10 @@ async function loadLedger(seasonId) {
     await Promise.all([renderFeeTab(), renderDropInTab()]);
     if (!ledgerLoad.current(ticket)) return;
     setHasSeason(true);
-    settlementPreview = await settlementReady;
-    if (!ledgerLoad.current(ticket)) return;
-    await renderClosingTab();
+    const preview = await settlementReady;
+    if (settlementRequest !== settlementReady) return;
+    renderClosingTab(preview);
+    document.getElementById("settle-btn").disabled = !closingPreview;
   }
 }
 
@@ -174,18 +179,18 @@ async function loadLedger(seasonId) {
  */
 let balances = {};
 
-let settlementPreview = { members: [] };
+let settlementRequest = null;
 
 /** What settling now would refund. */
 async function fetchSettlement(season) {
-  if (season.settled_at !== null) return { members: [] };
+  if (season.settled_at !== null) return null;
   try {
     const res = await fetch(`${API_BASE}/seasons/${season.id}/settlement`, {
       headers: authHeader(),
     });
-    return res.ok ? await res.json() : { members: [] };
-  } catch (e) {
-    return { members: [] };
+    return res.ok ? await res.json() : null;
+  } catch {
+    return null;
   }
 }
 
@@ -758,7 +763,7 @@ async function renderDropInList() {
 
 // 季末結算 tab
 
-async function renderClosingTab() {
+function renderClosingTab(preview = closingPreview) {
   const season = currentSeason;
   const settled = season.settled_at !== null;
   document.getElementById("closing-before").hidden = settled;
@@ -771,7 +776,7 @@ async function renderClosingTab() {
     document.getElementById("closing-blocked").hidden = !blocked;
     document.getElementById("closing-blocked").textContent = blocked || "";
     document.getElementById("closing-ready").hidden = !!blocked;
-    if (!blocked) renderClosingChoices(season, settlementPreview);
+    if (!blocked && preview) renderClosingChoices(season, preview);
     return;
   }
 
@@ -796,6 +801,14 @@ const closingCash = new Map();
 // they were given.
 let closingSeason = null;
 let closingPreview = null;
+
+function clearClosingPreview() {
+  settlementRequest = null;
+  closingPreview = null;
+  document.getElementById("settle-btn").disabled = true;
+  document.getElementById("closing-preview").innerHTML = "";
+  renderClosingCash([]);
+}
 
 /** When a season may be settled, the rule _why_not_settleable enforces:
  * from three weeks before the last game, once no game still to come has
@@ -937,6 +950,7 @@ async function unsettleSeason() {
 }
 
 async function settleSeason() {
+  if (!closingPreview) return;
   if (!confirm("確定結算本季？\n結算後名單與場地費即鎖定，其餘場次無法請假或報名臨打。")) return;
   const btn = document.getElementById("settle-btn");
   // Read now from the figures on screen; members not in closingCash are
@@ -956,7 +970,8 @@ async function settleSeason() {
     loadLedger(currentSeason.id);
   } catch (e) {
     toast(`結算失敗：${e.message}`);
-    btn.disabled = false;
     btn.textContent = "結算本季";
+  } finally {
+    btn.disabled = !closingPreview;
   }
 }

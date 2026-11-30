@@ -687,7 +687,7 @@ async function createSeason() {
     rememberId("vf_org_season", String(season.id));
     // Straight to collecting the fees just charged.
     toast("已建立本季，請接著收取季費");
-    location.href = "organizer-ledger.html";
+    location.href = "organizer-ledger.html#fee";
   } catch (e) {
     toast(`建立失敗：${e.message}`);
   }

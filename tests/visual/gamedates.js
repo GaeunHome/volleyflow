@@ -40,7 +40,7 @@ const seasonOf = async (id) => (await fetch(`${API}/seasons/${id}`, { headers: a
   const before = await seasonOf(seasons[0].id);
 
   const today = iso(new Date());
-  const target = before.games.find((g) => g.date > today && g.status === "scheduled");
+  const target = before.games.find((g) => g.date >= today && g.status === "scheduled");
   if (!target) throw new Error("the seeded season has no game still to come");
   const busyBefore = {
     away: target.absences.length,
@@ -50,6 +50,7 @@ const seasonOf = async (id) => (await fetch(`${API}/seasons/${id}`, { headers: a
   const errors = [];
   const browser = await chromium.launch({ channel: "msedge" });
   const page = await browser.newPage({ viewport: { width: 390, height: 900 } });
+  const gameRow = page.locator(`#upcoming-games button[onclick="openGameSheet(${target.id})"]`);
   page.on("pageerror", (e) => errors.push(`JS: ${String(e).slice(0, 140)}`));
   page.on("dialog", (d) => d.accept());
   await page.addInitScript((id) => localStorage.setItem("vf_club", String(id)), club.id);
@@ -88,7 +89,7 @@ const seasonOf = async (id) => (await fetch(`${API}/seasons/${id}`, { headers: a
     await page.click('[data-set-tab="games"]');
 
     // Every game still to come opens a sheet that can move it and call it off.
-    await page.click("#upcoming-games .lrow:first-child");
+    await gameRow.click();
     await page.waitForSelector("#date-sheet-backdrop:not([hidden])", { timeout: 10000 });
     const offered = await page.evaluate(() => ({
       rows: document.querySelectorAll("#upcoming-games .lrow").length,
@@ -103,7 +104,7 @@ const seasonOf = async (id) => (await fetch(`${API}/seasons/${id}`, { headers: a
     await page.click("#date-sheet-backdrop .btn-quiet");
 
     // A day later — the seeded games are a week apart, so it is free.
-    await page.click("#upcoming-games .lrow:first-child");
+    await gameRow.click();
     await page.waitForSelector("#date-sheet-backdrop:not([hidden])", { timeout: 10000 });
     const sheet = await page.evaluate(() => ({
       title: document.getElementById("date-sheet-title").textContent,
@@ -143,7 +144,7 @@ const seasonOf = async (id) => (await fetch(`${API}/seasons/${id}`, { headers: a
 
     const other = after.games.find((g) => g.id !== target.id && g.date > today);
     if (other) {
-      await page.click("#upcoming-games .lrow:first-child");
+      await gameRow.click();
       await page.waitForSelector("#date-sheet-backdrop:not([hidden])", { timeout: 10000 });
       await page.evaluate((value) => {
         const el = document.getElementById("date-sheet-input");

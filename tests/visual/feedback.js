@@ -19,7 +19,9 @@
 const { chromium } = require("playwright");
 
 const BASE = "http://localhost:5500";
+const API = "http://localhost:8000";
 const AS = encodeURIComponent("周恆");
+const CLUB = "測試球隊（seed）";
 const PAGES = [
   "member.html",
   "organizer.html",
@@ -117,8 +119,9 @@ async function pressAndWatch(page, sel, index, traffic) {
   };
 }
 
-async function auditPage(browser, path) {
+async function auditPage(browser, path, clubId) {
   const page = await browser.newPage({ viewport: { width: 390, height: 900 } });
+  await page.addInitScript((id) => localStorage.setItem("vf_club", String(id)), clubId);
   const traffic = { requests: 0, dialogs: 0, inFlight: 0 };
   const errors = [];
   page.on("pageerror", (e) => errors.push(`JS: ${String(e).slice(0, 120)}`));
@@ -137,8 +140,13 @@ async function auditPage(browser, path) {
     d.accept("1");
   });
 
-  await page.goto(`${BASE}/${path}?as=${AS}`, { waitUntil: "networkidle" });
-  await settle(page);
+  const visit = async () => {
+    await page.goto(`${BASE}/${path}?as=${AS}`, { waitUntil: "networkidle" });
+    const clubRoot = path === "profile.html" ? "#clubs-list" : "#club-chip";
+    await page.locator(clubRoot).getByText(CLUB, { exact: true }).waitFor({ timeout: 15000 });
+    await settle(page);
+  };
+  await visit();
 
   const rows = [];
   const sweep = async (only) => {
@@ -162,10 +170,7 @@ async function auditPage(browser, path) {
 
       const r = await pressAndWatch(page, sel, i, traffic);
       rows.push({ label: info.text || "(無標籤)", ...r });
-      if (r.navigated) {
-        await page.goto(`${BASE}/${path}?as=${AS}`, { waitUntil: "networkidle" });
-        await settle(page);
-      }
+      if (r.navigated) await visit();
     }
   };
 
@@ -186,10 +191,17 @@ async function auditPage(browser, path) {
 }
 
 (async () => {
+  const response = await fetch(`${API}/clubs`, {
+    headers: { Authorization: `Bearer dev:${AS}` },
+  });
+  if (!response.ok) throw new Error(`GET /clubs returned ${response.status}`);
+  const club = (await response.json()).find((entry) => entry.name === CLUB);
+  if (!club) throw new Error("Run uv run python scripts/seed_dev.py first.");
+
   const browser = await chromium.launch({ channel: "msedge" });
   let problems = 0;
   for (const path of PAGES) {
-    const r = await auditPage(browser, path).catch((e) => ({
+    const r = await auditPage(browser, path, club.id).catch((e) => ({
       path,
       rows: [],
       errors: [`audit crashed: ${String(e).slice(0, 160)}`],
