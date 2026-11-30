@@ -1,7 +1,7 @@
 """Who signed a guest up stays true while the guest moves between lists.
 
-Reported 2026-10-03 on production: a queued guest's 「X 報名」 tag was
-right in the morning and named somebody else by the afternoon.
+The 「X 報名」 tag names whoever put the guest on the list, and no move
+between court and queue may rewrite it.
 """
 
 from typing import Any

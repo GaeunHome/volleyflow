@@ -1,10 +1,8 @@
 """Hundreds of random sequences, checked after every single step.
 
-Asked for on 2026-09-11: 「確定都檢查完所有奇怪的操作也不會錯誤了嗎」.
-The honest answer to that was no — test_chaos.py holds five sequences and
-chaos.js three, and all eight are ones somebody thought of. A rule only
-holds against the sequences you imagined until something else is picking
-them.
+test_chaos.py and chaos.js replay sequences somebody thought of, and a
+rule only holds against the sequences you imagined until something else
+is picking them.
 
 So this picks them. Each run builds a season, then fires a few hundred
 plausible-but-messy operations at it — take leave, undo it, sign somebody

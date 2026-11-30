@@ -1,9 +1,9 @@
 """Who is allowed to undo whose attendance.
 
-Asked for directly on 2026-09-10: "my guest could become someone else's
-代打 and then be cancelled by them?", "could I cancel a signup that isn't
-mine?", "the member screen and the management screen must not have the
-same powers". Every one of those is a question about the server, because
+Can my guest become somebody else's 代打 and then be cancelled by them?
+Can anybody cancel a signup that is not theirs? Do the member screen and
+the management screen hold different powers? Every one of those is a
+question about the server, because
 a hidden button is not a permission — so they are answered here rather
 than in the frontend.
 

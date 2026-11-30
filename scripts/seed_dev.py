@@ -48,13 +48,12 @@ MEMBERS = [
     ("宗翰", "male"),
 ]
 
-# Realistic figures: 13 games, 8 of them cooled, 52290 in total, 540 a night
-# for the air conditioning, which prices at exactly 235 cooled and 205
-# plain.
-TOTAL_VENUE_COST = "52290"
-AC_SURCHARGE = "540"
-COOLED_GAMES = 8
-TOTAL_GAMES = 13
+# Round figures that divide exactly: 12 games, 6 of them cooled, 45900 in
+# total, 450 a night for the air conditioning — 225 cooled and 200 plain.
+TOTAL_VENUE_COST = "45900"
+AC_SURCHARGE = "450"
+COOLED_GAMES = 6
+TOTAL_GAMES = 12
 
 
 def token_for(name: str) -> dict[str, str]:

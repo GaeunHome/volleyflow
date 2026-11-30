@@ -108,9 +108,9 @@ lives in Postgres. The billing engine (`pricing.py`, `settlement.py`,
 - **Production is migrated by CI before each deploy**, and a hand-run
   restore drill proves the backups can actually be restored.
 
-The reasoning behind these, and the incidents that led to several of
-them, is in [docs/design-decisions.md](docs/design-decisions.md). The
-billing rules are specified in [docs/billing-rules.md](docs/billing-rules.md).
+The reasoning behind these is in
+[docs/design-decisions.md](docs/design-decisions.md). The billing rules
+are specified in [docs/billing-rules.md](docs/billing-rules.md).
 
 ## Getting started
 

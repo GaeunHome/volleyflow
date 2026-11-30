@@ -3509,8 +3509,8 @@ def test_a_season_can_be_created_with_cooled_nights(client: TestClient) -> None:
     response = client.post(
         f"/clubs/{club['id']}/seasons",
         json={
-            "total_venue_cost": "52290",
-            "ac_surcharge": "540",
+            "total_venue_cost": "45900",
+            "ac_surcharge": "450",
             "game_dates": [f"2026-10-{d:02d}" for d in (6, 13, 20, 27)],
             "air_conditioned_dates": ["2026-10-06", "2026-10-13"],
             "member_names": [f"Member {i}" for i in range(18)],
@@ -3524,17 +3524,18 @@ def test_a_season_can_be_created_with_cooled_nights(client: TestClient) -> None:
 
 
 def test_a_cooled_game_is_priced_higher_than_a_plain_one(client: TestClient) -> None:
-    # The club's own invoice, end to end through the API: 13 games, 8
-    # cooled, 52290 transferred, 540 a night for the air conditioning.
+    # A season that divides exactly, end to end through the API: 12
+    # games, 6 cooled, 45900 transferred, 450 a night for the air
+    # conditioning.
     club = create_club(client)
-    dates = [f"2026-10-{d:02d}" for d in range(1, 14)]
+    dates = [f"2026-10-{d:02d}" for d in range(1, 13)]
     season = client.post(
         f"/clubs/{club['id']}/seasons",
         json={
-            "total_venue_cost": "52290",
-            "ac_surcharge": "540",
+            "total_venue_cost": "45900",
+            "ac_surcharge": "450",
             "game_dates": dates,
-            "air_conditioned_dates": dates[:8],
+            "air_conditioned_dates": dates[:6],
             "member_names": [f"Member {i}" for i in range(18)],
         },
     ).json()
@@ -3543,9 +3544,9 @@ def test_a_cooled_game_is_priced_higher_than_a_plain_one(client: TestClient) -> 
     cooled = [Decimal(g["share"]) for g in games if g["air_conditioned"]]
     plain = [Decimal(g["share"]) for g in games if not g["air_conditioned"]]
 
-    assert cooled == [Decimal("235")] * 8
-    assert plain == [Decimal("205")] * 5
-    assert sum(cooled + plain) * 18 == Decimal("52290")
+    assert cooled == [Decimal("225")] * 6
+    assert plain == [Decimal("200")] * 6
+    assert sum(cooled + plain) * 18 == Decimal("45900")
 
 
 def test_a_drop_in_on_a_cooled_night_pays_the_cooled_price(

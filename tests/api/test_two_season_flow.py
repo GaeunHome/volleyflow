@@ -3,10 +3,10 @@
 Each step has tests of its own; this one checks they add up. The rule it
 holds the whole flow to: once the first season is settled and the second
 season's fees are collected, every member's balance up to the second
-season is exactly $0. Before 2026-10-02 it wasn't — whatever a member
-kept for next season sat on the books untouched while the 季費 tab
-collected the plain fee, and a season booked further ahead leaked its fee
-into the settlement. A third season is booked here for exactly that.
+season is exactly $0. Whatever a member kept for next season counts
+against the fee the 季費 tab collects, and a season booked further ahead
+never leaks its fee into the settlement — a third season is booked here
+for exactly that.
 """
 
 from datetime import date, timedelta

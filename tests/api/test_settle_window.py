@@ -3,8 +3,8 @@
 Settling locks attendance and writes the refunds, so the games still to
 come have to be decided first: it opens three weeks before the last
 game, and only once none of the remaining games has an absence nobody
-is filling. Asked for on 2026-10-02 — waiting for the final night was
-too late when the roster had long been certain.
+is filling. Waiting for the final night would be too late when the
+roster has long been certain.
 """
 
 from datetime import date, timedelta

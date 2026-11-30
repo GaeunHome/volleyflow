@@ -16,7 +16,8 @@ def join_club(
     client: TestClient, club_id: int, headers: Any, approve_as: Any = None
 ) -> Any:
     """Joins by the club's invite link and has the organizer let them in,
-    which is what "a member" means since 2026-09-16. `approve_as` defaults
+    which is what "a member" means: joining alone leaves them pending.
+    `approve_as` defaults
     to the organizer token create_club left on the client."""
     response = client.post(
         f"/clubs/{club_id}/join",

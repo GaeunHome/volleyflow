@@ -4,8 +4,8 @@ Revision ID: e1c7a4b93d20
 Revises: b4e2d8a6c1f9
 Create Date: 2026-09-17 06:40:11.284517
 
-Asked for on 2026-09-17: 「不應該只有改日期，要可以臨時更改場次資訊，像是
-場地名稱、時間」. All three are nullable, and NULL means "same as the
+One game can move to another venue or time without changing the
+season. All three are nullable, and NULL means "same as the
 season" — so every game that exists today keeps behaving exactly as it
 does now without being touched.
 

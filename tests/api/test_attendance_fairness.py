@@ -1,9 +1,9 @@
 """One person, one place — and who is allowed to put them there.
 
-Every case here came from playing with the real app on 2026-09-10:
-a queued person named as a substitute appearing in both lists at once,
-a member locked out of their own game once somebody covered for them,
-and the worry that anyone could sign up on somebody else's account.
+A queued person named as a substitute leaves the queue rather than
+appearing in both lists, a member keeps control of their own game once
+somebody covers for them, and nobody signs up on somebody else's
+account.
 """
 
 from typing import Any

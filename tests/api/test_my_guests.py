@@ -2,9 +2,8 @@
 
 Typing a friend's name again every week is how one real person becomes
 three rows in the players table under three spellings, each carrying its
-own money. This is the list the pickers offer instead — asked for on
-2026-09-10, along with the worry that it would grow into something
-nobody can scan.
+own money. This is the list the pickers offer instead, kept short
+enough to scan.
 """
 
 from typing import Any

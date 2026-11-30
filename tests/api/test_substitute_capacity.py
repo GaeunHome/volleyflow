@@ -1,10 +1,10 @@
 """Naming a substitute for a slot the waitlist has already filled.
 
-Reported from real use on 2026-09-10: "I took leave, somebody was
-promoted into my place, and then setting my substitute didn't give them
-my place — it added a nineteenth person." Recording an absence offers the
-slot to the queue immediately, so this collision is the
-normal case, not an edge one.
+A member takes leave, somebody is promoted into the place, and then the
+member names a substitute: the substitute takes that place rather than
+becoming a nineteenth person. Recording an absence offers the slot to the
+queue immediately, so this collision is the normal case, not an edge
+one.
 """
 
 from typing import Any

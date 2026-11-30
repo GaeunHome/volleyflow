@@ -40,8 +40,7 @@ _PLAYER_CHILDREN = (
 Taken from db/models.py rather than remembered: drop_ins references a
 player twice, once as the person and once as whoever brought them, and
 missing the second one leaves exactly the orphan this cleanup exists to
-prevent. (The queue lived in a table of its own until 2026-10-07 and
-had the same two references; it is part of drop_ins now.)
+prevent.
 """
 
 
@@ -176,18 +175,18 @@ def test_concurrent_signups_never_exceed_capacity(
 def test_adding_the_same_member_twice_at_once_is_refused_not_a_crash(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The 500 reported three times on POST /seasons/{id}/members.
+    """Two overlapping POST /seasons/{id}/members for the same person.
 
     Not a bug in the roster rules at all: `add_member` reads "are they
     already a member", gets no, and inserts — and two requests that
-    overlap both read no. The primary key catches the loser, which used
-    to surface as an unhandled IntegrityError.
+    overlap both read no. The primary key catches the loser, which would
+    otherwise surface as an unhandled IntegrityError.
 
     The roster screen produces exactly this overlap by itself: adding
     somebody reloads the whole roster, the reload redraws the buttons,
     and a second tap lands on the redrawn button while the first request
-    is still in the air. tests/visual/smoke.js pressing every button on
-    that page reproduced it; this is the same thing without a browser.
+    is still in the air. tests/visual/smoke.js, pressing every button on
+    that page, reproduces it; this is the same thing without a browser.
 
     Postgres-only, like the test above: the SQLite session every other
     API test shares has nothing to race against.

@@ -1,12 +1,10 @@
 """A settled season accepts no changes at all.
 
 The billing rules: settlement "computes each member's absence refund and
-locks the season". The roster and pricing endpoints had honoured that
-from the start; attendance had not, and nothing said so — measured on
-2026-09-12, after settling you could still sign somebody up, which wrote
-a real charge onto closed books, and still record a member's leave,
-which earned a refund that could never be paid because a season cannot
-be settled twice.
+locks the season". Attendance has to honour that as much as the roster
+and pricing do: a signup after settling would write a real charge onto
+closed books, and a member's leave would earn a refund that can never be
+paid, because a season cannot be settled twice.
 
 The first test lists every way in, rather than one test per endpoint:
 the property worth protecting is "nothing gets through", and a route

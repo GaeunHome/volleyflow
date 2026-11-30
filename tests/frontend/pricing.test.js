@@ -39,15 +39,14 @@ test("with no air conditioning both prices are the same price", () => {
   assert.equal(preview.plain, preview.cooled);
 });
 
-test("a cooled night costs more, and the club's real numbers come out whole", () => {
-  // Checked against the venue's invoice: 13 games, 8 cooled, 52290
-  // transferred, 540 a night for the air conditioning. Mirrors
-  // pricing.shares_by_game — a preview that disagrees with what gets
-  // charged is worse than no preview.
-  const preview = previewSharePerGame(52290, 13, 18, 540, 8);
-  assert.equal(preview.cooled, 235);
-  assert.equal(preview.plain, 205);
-  assert.equal((235 * 8 + 205 * 5) * 18, 52290);
+test("a cooled night costs more, and a season that divides exactly comes out whole", () => {
+  // 12 games, 6 cooled, 45900 transferred, 450 a night for the air
+  // conditioning. Mirrors pricing.shares_by_game — a preview that
+  // disagrees with what gets charged is worse than no preview.
+  const preview = previewSharePerGame(45900, 12, 18, 450, 6);
+  assert.equal(preview.cooled, 225);
+  assert.equal(preview.plain, 200);
+  assert.equal((225 * 6 + 200 * 6) * 18, 45900);
 });
 
 test("air conditioning costing more than the whole bill gives no answer", () => {
@@ -58,8 +57,8 @@ test("a season fee is the sum of its games, not a share times a count", () => {
   const flat = previewSharePerGame(54990, 13, 18);
   assert.equal(flat.plain * 13, 3055);
 
-  const mixed = previewSharePerGame(52290, 13, 18, 540, 8);
-  assert.equal(mixed.cooled * 8 + mixed.plain * 5, 2905);
+  const mixed = previewSharePerGame(45900, 12, 18, 450, 6);
+  assert.equal(mixed.cooled * 6 + mixed.plain * 6, 2550);
 });
 
 test("exact division stays exact rather than drifting up", () => {

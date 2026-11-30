@@ -7,9 +7,9 @@ alone can't tell a signup the system absorbed from one the player
 cancelled themselves, and resurrecting the latter would put somebody on
 a roster they had deliberately left.
 
-Reported from real use: a member added to the roster and removed again
-lost the record of a night they had actually played, and the fee owed
-for it went with it.
+Without it, a member added to the roster and removed again loses the
+record of a night they actually played, and the fee owed for it goes
+with it.
 
 Nullable with no default, so it costs nothing on the existing rows —
 every drop-in already in the table was cancelled by a person, if at all.

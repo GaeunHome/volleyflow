@@ -9,8 +9,7 @@ doesn't depend on which database is underneath. The one thing that does
 — resyncing an IDENTITY sequence after inserting explicit ids — is
 Postgres-only and is skipped entirely against SQLite; `test_restores_a_
 real_disaster_on_neon` below is what actually proves that half, against
-the real dev branch, the same way the 2026-09-12 dry run
-did by hand.
+the real dev branch.
 """
 
 import json
@@ -227,8 +226,7 @@ def test_deletes_children_before_parents_and_restores_the_other_way(
 
 @pytest.mark.postgres
 def test_restores_a_real_disaster_on_neon(tmp_path: Path) -> None:
-    """The actual drill, against the real dev database — mirrors the
-    manual dry run of 2026-09-12: back up, delete
+    """The actual drill, against the real dev database: back up, delete
     everything in one table, restore, prove it's back, prove a fresh
     insert afterward doesn't collide with a restored id (the Postgres-only
     half the SQLite tests above can't exercise).

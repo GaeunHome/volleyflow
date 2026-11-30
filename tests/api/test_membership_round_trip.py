@@ -1,8 +1,7 @@
 """Adding somebody to the fixed roster and taking them off again.
 
-Reported from real use: "I added a member to the season roster and then
-removed them, and their past drop-in record had disappeared." Written to
-find out whether that is true before deciding what to do about it.
+A member added to the season roster and removed again keeps every
+drop-in night they actually played, and the fee that goes with it.
 """
 
 from typing import Any

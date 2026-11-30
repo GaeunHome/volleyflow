@@ -61,25 +61,23 @@ def test_shares_by_game_without_air_conditioning_matches_the_flat_split() -> Non
 
 
 def test_a_cooled_game_costs_more_than_a_cool_one() -> None:
-    # This club's real season, checked against the venue's own invoice:
-    # 13 games, 8 with the AC on, 52290 paid after a 14305 discount, and
-    # 540 for one night's air conditioning (180/hour x 3 hours, quoted
-    # separately and *not* covered by the discount).
+    # 12 games, 6 with the AC on, 45900 transferred, 450 for one night's
+    # air conditioning: a season that divides exactly.
     shares = shares_by_game(
-        Decimal("52290"), [True] * 8 + [False] * 5, 18, Decimal("540")
+        Decimal("45900"), [True] * 6 + [False] * 6, 18, Decimal("450")
     )
 
-    assert shares[:8] == [Decimal("235")] * 8
-    assert shares[8:] == [Decimal("205")] * 5
+    assert shares[:6] == [Decimal("225")] * 6
+    assert shares[6:] == [Decimal("200")] * 6
 
 
 def test_the_shares_still_cover_what_the_club_actually_pays() -> None:
     # The surplus from rounding each share up is expected — see
     # docs/billing-rules.md — but it must never go the other way. On
-    # these particular numbers it happens to divide exactly, which is
-    # worth pinning: it is what the organizer checked by hand.
-    cost = Decimal("52290")
-    shares = shares_by_game(cost, [True] * 8 + [False] * 5, 18, Decimal("540"))
+    # these particular numbers it divides exactly, which is worth pinning:
+    # the shares add back up to the transfer to the dollar.
+    cost = Decimal("45900")
+    shares = shares_by_game(cost, [True] * 6 + [False] * 6, 18, Decimal("450"))
 
     collected = sum(shares) * 18
 
@@ -110,29 +108,28 @@ def test_shares_by_game_rejects_zero_capacity() -> None:
 
 
 def test_a_night_at_a_pricier_court_leaves_every_other_night_alone() -> None:
-    # The property that makes a per-game delta worth having, on this
-    # club's own season: one uncooled night moves to a court costing 800
-    # more, so the club transfers 800 more — and nobody else's nights
-    # change price at all. See docs/billing-rules.md, "A different venue
-    # for one night".
-    deltas = [Decimal("0")] * 8 + [Decimal("800")] + [Decimal("0")] * 4
+    # The property that makes a per-game delta worth having: one uncooled
+    # night moves to a court costing 900 more, so the club transfers 900
+    # more — and nobody else's nights change price at all. See
+    # docs/billing-rules.md, "A different venue for one night".
+    deltas = [Decimal("0")] * 6 + [Decimal("900")] + [Decimal("0")] * 5
 
     shares = shares_by_game(
-        Decimal("53090"), [True] * 8 + [False] * 5, 18, Decimal("540"), deltas
+        Decimal("46800"), [True] * 6 + [False] * 6, 18, Decimal("450"), deltas
     )
 
-    assert shares[:8] == [Decimal("235")] * 8, "the cooled nights do not move"
-    assert shares[9:] == [Decimal("205")] * 4, "nor do the other plain ones"
-    assert shares[8] == Decimal("250"), "only the night that cost more"
+    assert shares[:6] == [Decimal("225")] * 6, "the cooled nights do not move"
+    assert shares[7:] == [Decimal("200")] * 5, "nor do the other plain ones"
+    assert shares[6] == Decimal("250"), "only the night that cost more"
 
 
 def test_a_delta_still_covers_what_the_club_actually_pays() -> None:
     # The check that says the model is right: whatever the deltas do, the
     # shares have to add back up to what was transferred.
-    cost = Decimal("53090")
-    deltas = [Decimal("0")] * 8 + [Decimal("800")] + [Decimal("0")] * 4
+    cost = Decimal("46800")
+    deltas = [Decimal("0")] * 6 + [Decimal("900")] + [Decimal("0")] * 5
 
-    shares = shares_by_game(cost, [True] * 8 + [False] * 5, 18, Decimal("540"), deltas)
+    shares = shares_by_game(cost, [True] * 6 + [False] * 6, 18, Decimal("450"), deltas)
 
     assert sum(shares) * 18 >= cost
 
@@ -141,15 +138,15 @@ def test_no_deltas_prices_a_season_exactly_as_before() -> None:
     # The invisibility guarantee, same as ac_surcharge's default: every
     # season booked before this existed must be charged identically.
     without = shares_by_game(
-        Decimal("52290"), [True] * 8 + [False] * 5, 18, Decimal("540")
+        Decimal("45900"), [True] * 6 + [False] * 6, 18, Decimal("450")
     )
 
     with_zeros = shares_by_game(
-        Decimal("52290"),
-        [True] * 8 + [False] * 5,
+        Decimal("45900"),
+        [True] * 6 + [False] * 6,
         18,
-        Decimal("540"),
-        [Decimal("0")] * 13,
+        Decimal("450"),
+        [Decimal("0")] * 12,
     )
 
     assert with_zeros == without

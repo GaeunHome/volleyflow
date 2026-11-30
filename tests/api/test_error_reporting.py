@@ -109,11 +109,8 @@ def test_the_log_line_names_the_route_and_the_line_that_raised_it(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     # The one line of a traceback worth reading first. Without it the log
-    # entry named only the request path, and a database error's own text
-    # is the failing SQL — which identifies no route at all. A 500 on
-    # POST /seasons/{id}/members was reported three times before anyone
-    # could say which line wrote the row. The file it names is the one
-    # the route now lives in — routes/clubs.py, since the split.
+    # entry names only the request path, and a database error's own text
+    # is the failing SQL — which identifies no route at all.
     try:
         # Raised from inside the package, so the frame walk has something
         # of this project's own to find — the point of _where is that it

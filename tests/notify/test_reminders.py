@@ -488,10 +488,8 @@ def test_every_message_carries_a_way_back_into_the_app(
     digest was worse, naming a screen it gave no way to reach.
 
     All four push paths in one test on purpose: a fifth message type
-    added later without the link fails here rather than shipping quietly.
-    Two of them were added on 2026-09-25 and this assertion had to grow
-    with them — the promise in this docstring is only worth anything if
-    somebody keeps it.
+    added later without the link fails here rather than shipping quietly,
+    as long as it is added to this assertion too.
 
     The literal address, not `reminders.APP_URL`, which would only
     compare the constant to itself. This pins the real LIFF app, so
@@ -767,7 +765,7 @@ def test_no_line_in_any_notice_is_long_enough_to_wrap_on_a_small_phone(
     db_session: Session, sent_messages: SentMessages
 ) -> None:
     """About ten Chinese characters fit across a LINE bubble on a small
-    phone (measured 2026-10-05). Every notice, every line, links aside —
+    phone. Every notice, every line, links aside —
     those cannot be shortened and always wrap, so they sit alone."""
     season = _season(db_session, minimum_roster=5, club_name="週二排球")
     season.game_start_time = time(20, 0)

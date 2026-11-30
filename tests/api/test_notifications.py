@@ -2,13 +2,10 @@
 
 tests/notify/test_reminders.py proves the notifier builds the right
 message for the right person. It cannot prove that any *route* calls it,
-and that distinction was not academic: when these pushes were first
-wired up on 2026-09-25 the whole suite went green without a single one
-of them running. Every API test reached the real line_client, raised
-KeyError on the missing LINE_CHANNEL_ACCESS_TOKEN *inside the notifier's
-own `except Exception`*, and passed — green because nothing happened,
-not because anything was right. These walk the real endpoints and assert
-on what came out.
+and the difference matters: a notifier that raises inside its own
+`except Exception` (a missing LINE_CHANNEL_ACCESS_TOKEN, say) leaves
+every API test green while nothing is sent. These walk the real
+endpoints and assert on what came out.
 
 Recipients here are identified players, and that is the whole setup.
 Somebody the organizer typed in by hand (`member_names=["Alice"]`) has
@@ -95,8 +92,8 @@ def test_a_promotion_before_the_deadline_is_held_until_it(
     client: TestClient, sent_messages: SentMessages, db_session: Session
 ) -> None:
     """Somebody takes leave, the queue fills the slot — and nobody is
-    told yet, because a 代打 named an hour later could undo it
-    (2026-10-05). The deadline job tells whoever is promoted by then."""
+    told yet, because a 代打 named an hour later could undo it. The
+    deadline job tells whoever is promoted by then."""
     _season, game_id, carol = _queued_behind_a_full_game(client)
 
     client.post("/absences", json={"player_name": "Alice", "game_id": game_id})

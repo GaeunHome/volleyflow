@@ -1,7 +1,7 @@
 """What the change deadline actually stops.
 
-Asked for on 2026-09-11: "請假、取消請假、報名都應該只能在更動期限前
-做". Every one of those is checked here against a game that has already
+Taking leave, taking it back and signing up all close at the change
+deadline. Every one of those is checked here against a game that has already
 passed the deadline, so a route that quietly forgets the check fails.
 
 The organizer is exempt, deliberately and separately tested: the

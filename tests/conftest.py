@@ -27,11 +27,10 @@ def sent_messages(monkeypatch: pytest.MonkeyPatch) -> SentMessages:
     Autouse across the whole suite, not just tests/notify, because the
     API routes push on their own now: promoting somebody off the waitlist
     tells them, and settling a season tells every member. Without a patch
-    that reaches those tests, each one called line_client, asked for
-    LINE_CHANNEL_ACCESS_TOKEN, and raised KeyError *inside the notifier's
-    own `except Exception`* — so the suite stayed green while the push
-    never happened at all. Found 2026-09-25, when 534 tests passed
-    without once running the code they were meant to cover.
+    that reaches those tests, each one would call line_client, ask for
+    LINE_CHANNEL_ACCESS_TOKEN, and raise KeyError *inside the notifier's
+    own `except Exception`* — so the suite would stay green while the
+    push never happened at all.
 
     Patched on `reminders`, where the name is bound. `from ... import
     push_to_user` copies the reference, so patching line_client itself
