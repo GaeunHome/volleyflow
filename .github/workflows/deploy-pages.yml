@@ -46,9 +46,9 @@ jobs:
           sed -i '/<head>/a <meta name="vf-build" content="'"$sha"'">' *.html
           grep -o '\(js\|css\)/[^"]*?v=[0-9a-f]*' member.html | sort -u
 
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: frontend
 
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
