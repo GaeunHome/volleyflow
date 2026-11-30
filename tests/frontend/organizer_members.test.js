@@ -26,7 +26,10 @@ test("a roster correction updates its lists without reloading the page", () => {
   ].join("\n");
 
   assert.doesNotMatch(directCorrections, /reloadCurrentPage\s*\(/);
-  assert.match(directCorrections, /renderRosterLists|addToRosterLocally|addGuestToPoolLocally|returnToPoolLocally/);
+  assert.match(
+    directCorrections,
+    /renderRosterLists|addToRosterLocally|addGuestToPoolLocally|returnToPoolLocally/
+  );
 });
 
 test("fixed-roster rows move before their network request finishes", () => {
@@ -73,7 +76,10 @@ test("old generated number suffixes are included in duplicate review", () => {
 });
 
 test("guest entry uses the same name and gender select row as drop-in entry", () => {
-  assert.match(html, /<div class="picker-manual">[\s\S]*id="new-member-name"[\s\S]*<select id="new-member-gender"/);
+  assert.match(
+    html,
+    /<div class="picker-manual">[\s\S]*id="new-member-name"[\s\S]*<select id="new-member-gender"/
+  );
   assert.match(html, /<option value="male">男<\/option>/);
   assert.match(html, /<option value="female">女<\/option>/);
   assert.doesNotMatch(html, /data-guest-gender=/);

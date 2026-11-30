@@ -202,14 +202,16 @@ async function auditPage(browser, path) {
     );
     const bad = slow.length || r.errors.length;
     if (bad) problems += 1;
-    const instant = r.rows.filter((x) => x.firstFeedback !== null && x.firstFeedback <= IMMEDIATE_MS);
+    const instant = r.rows.filter(
+      (x) => x.firstFeedback !== null && x.firstFeedback <= IMMEDIATE_MS
+    );
     console.log(
       `${bad ? "FAIL" : "ok  "} ${r.path} — 按了 ${r.rows.length} 個，` +
         `${instant.length} 個在 ${IMMEDIATE_MS}ms 內有反應`
     );
     for (const x of slow) {
       console.log(
-        `       慢: ${x.label} — ${x.firstFeedback === null ? "完全沒反應" : x.firstFeedback + "ms 才有反應"}`
+        `       慢: ${x.label} — ${x.firstFeedback === null ? "完全沒反應" : `${x.firstFeedback}ms 才有反應`}`
       );
     }
     for (const e of r.errors) console.log(`       ${e}`);

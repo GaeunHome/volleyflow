@@ -109,7 +109,7 @@ const seasonOf = async (id) => (await fetch(`${API}/seasons/${id}`, { headers: a
       title: document.getElementById("date-sheet-title").textContent,
       value: document.getElementById("date-sheet-input").value,
     }));
-    const next = new Date(sheet.value + "T00:00:00");
+    const next = new Date(`${sheet.value}T00:00:00`);
     next.setDate(next.getDate() + 1);
     movedTo = iso(next);
 
@@ -131,9 +131,13 @@ const seasonOf = async (id) => (await fetch(`${API}/seasons/${id}`, { headers: a
       ...(sheet.title.includes("場次") ? [] : [`面板標題是 ${sheet.title}`]),
       ...(sheet.value === target.date ? [] : [`面板帶的是 ${sheet.value}，該場是 ${target.date}`]),
       ...(moved.date === movedTo ? [] : [`伺服器上是 ${moved.date}，應該是 ${movedTo}`]),
-      ...(shown.includes(`${next.getMonth() + 1}/${next.getDate()}`) ? [] : ["畫面上沒有看到新的日期"]),
+      ...(shown.includes(`${next.getMonth() + 1}/${next.getDate()}`)
+        ? []
+        : ["畫面上沒有看到新的日期"]),
       ...((moved.absences || []).length === busyBefore.away ? [] : ["請假紀錄沒跟著搬"]),
-      ...((moved.confirmed_drop_ins || []).length === busyBefore.playing ? [] : ["報名紀錄沒跟著搬"]),
+      ...((moved.confirmed_drop_ins || []).length === busyBefore.playing
+        ? []
+        : ["報名紀錄沒跟著搬"]),
       ...errors,
     ]);
 
@@ -155,7 +159,9 @@ const seasonOf = async (id) => (await fetch(`${API}/seasons/${id}`, { headers: a
       const still = await seasonOf(seasons[0].id);
       report("兩場不能排在同一天", [
         ...(said.includes("已有場次") ? [] : [`畫面說的是「${said}」`]),
-        ...(still.games.find((g) => g.id === target.id).date === movedTo ? [] : ["日期還是被改掉了"]),
+        ...(still.games.find((g) => g.id === target.id).date === movedTo
+          ? []
+          : ["日期還是被改掉了"]),
       ]);
       await page.evaluate(() => closeDateSheet());
     }

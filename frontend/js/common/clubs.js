@@ -123,9 +123,7 @@ function defaultSeasonId(seasons) {
   const today = new Date();
   const iso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
 
-  const current = seasons.filter(
-    (s) => s.first_game_date <= iso && iso <= s.last_game_date
-  );
+  const current = seasons.filter((s) => s.first_game_date <= iso && iso <= s.last_game_date);
   // Seasons may overlap; the one ending soonest is being finished off.
   if (current.length) {
     return current.reduce((a, b) => (a.last_game_date <= b.last_game_date ? a : b)).id;
@@ -252,113 +250,116 @@ async function initClubAndSeasonPickers(
     // getJsonSWR may call this twice (cache, then network), so the season
     // fetch's rejection is caught here. Callers must resolve identity
     // first, or the requests have no token.
-    await getJsonSWR(`${apiBase}/clubs`, (clubs, meta) => {
-      // The management pages filter out clubs the caller only belongs to;
-      // the server refuses their writes anyway.
-      const visible = clubFilter ? clubs.filter(clubFilter) : clubs;
-      applyClubs(visible, meta).catch((e) => {
-        console.error("Could not load seasons:", e);
-        if (onError) onError(e);
-      });
-    }, { headers: authHeader() });
+    await getJsonSWR(
+      `${apiBase}/clubs`,
+      (clubs, meta) => {
+        // The management pages filter out clubs the caller only belongs to;
+        // the server refuses their writes anyway.
+        const visible = clubFilter ? clubs.filter(clubFilter) : clubs;
+        applyClubs(visible, meta).catch((e) => {
+          console.error("Could not load seasons:", e);
+          if (onError) onError(e);
+        });
+      },
+      { headers: authHeader() }
+    );
   }
 
   async function applyClubs(clubs, meta) {
-
-  if (clubs.length === 0) {
-    clubEl.innerHTML = '<option value="">尚無球隊</option>';
-    seasonEl.innerHTML = '<option value="">尚無任何季別</option>';
-    // Forget a remembered club that no longer exists, but only on the
-    // network's word: a cached empty list is a guess, and forgetting
-    // cannot be undone.
-    if (!meta || meta.fresh) {
-      forgetId(CLUB_STORAGE_KEY);
-      forgetId(seasonStorageKey);
-    }
-    onSeasonChange(null);
-    return;
-  }
-
-  clubEl.innerHTML = clubs
-    .map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`)
-    .join("");
-
-  const rememberedClub = rememberedId(CLUB_STORAGE_KEY);
-  if (rememberedClub && clubs.some((c) => String(c.id) === rememberedClub)) {
-    clubEl.value = rememberedClub;
-  }
-  // Only the network's list may replace the remembered club; a cached
-  // list can predate a club just chosen elsewhere.
-  if (!meta || meta.fresh || clubEl.value === rememberedClub) {
-    rememberId(CLUB_STORAGE_KEY, clubEl.value);
-  }
-  shownClubs = clubs;
-  markDeveloperView(clubs, clubEl);
-
-  async function loadSeasons(showLoading) {
-    const clubId = String(clubEl.value);
-    const ticket = ++seasonLoad;
-    if (showLoading) setSeasonPickerLoading(seasonEl, true);
-    try {
-      await getJsonSWR(
-        `${apiBase}/clubs/${clubId}/seasons`,
-        (seasons) => {
-          if (ticket !== seasonLoad || String(clubEl.value) !== clubId) return;
-          applySeasons(seasons);
-        },
-        { headers: authHeader() }
-      );
-    } finally {
-      if (ticket === seasonLoad) setSeasonPickerLoading(seasonEl, false);
-    }
-  }
-
-  function applySeasons(seasons) {
-    if (seasons.length === 0) {
+    if (clubs.length === 0) {
+      clubEl.innerHTML = '<option value="">尚無球隊</option>';
       seasonEl.innerHTML = '<option value="">尚無任何季別</option>';
+      // Forget a remembered club that no longer exists, but only on the
+      // network's word: a cached empty list is a guess, and forgetting
+      // cannot be undone.
+      if (!meta || meta.fresh) {
+        forgetId(CLUB_STORAGE_KEY);
+        forgetId(seasonStorageKey);
+      }
       onSeasonChange(null);
       return;
     }
 
-    seasonEl.innerHTML = seasons
-      .map((s) => {
-        // Just enough to tell seasons apart; the picker has half a row.
-        const settledTag = s.settled ? " · 已結算" : "";
-        return `<option value="${s.id}">${formatSeasonLabel(s)}${settledTag}</option>`;
-      })
+    clubEl.innerHTML = clubs
+      .map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`)
       .join("");
 
-    // Which season to open on when nothing was picked in this tab: see
-    // defaultSeasonId. Only sessionStorage remembers a choice, so
-    // tomorrow opens on the current season while moving between pages
-    // keeps the one being worked on.
-    const remembered = sessionStorage.getItem(seasonStorageKey);
-    if (remembered && seasons.some((s) => String(s.id) === remembered)) {
-      seasonEl.value = remembered;
-    } else {
-      seasonEl.value = String(defaultSeasonId(seasons));
+    const rememberedClub = rememberedId(CLUB_STORAGE_KEY);
+    if (rememberedClub && clubs.some((c) => String(c.id) === rememberedClub)) {
+      clubEl.value = rememberedClub;
+    }
+    // Only the network's list may replace the remembered club; a cached
+    // list can predate a club just chosen elsewhere.
+    if (!meta || meta.fresh || clubEl.value === rememberedClub) {
+      rememberId(CLUB_STORAGE_KEY, clubEl.value);
+    }
+    shownClubs = clubs;
+    markDeveloperView(clubs, clubEl);
+
+    async function loadSeasons(showLoading) {
+      const clubId = String(clubEl.value);
+      const ticket = ++seasonLoad;
+      if (showLoading) setSeasonPickerLoading(seasonEl, true);
+      try {
+        await getJsonSWR(
+          `${apiBase}/clubs/${clubId}/seasons`,
+          (seasons) => {
+            if (ticket !== seasonLoad || String(clubEl.value) !== clubId) return;
+            applySeasons(seasons);
+          },
+          { headers: authHeader() }
+        );
+      } finally {
+        if (ticket === seasonLoad) setSeasonPickerLoading(seasonEl, false);
+      }
     }
 
-    // Assigned rather than added: loadSeasons runs on every club change.
-    seasonEl.onchange = () => {
-      // sessionStorage only: a choice lasts this visit.
-      sessionStorage.setItem(seasonStorageKey, seasonEl.value);
+    function applySeasons(seasons) {
+      if (seasons.length === 0) {
+        seasonEl.innerHTML = '<option value="">尚無任何季別</option>';
+        onSeasonChange(null);
+        return;
+      }
+
+      seasonEl.innerHTML = seasons
+        .map((s) => {
+          // Just enough to tell seasons apart; the picker has half a row.
+          const settledTag = s.settled ? " · 已結算" : "";
+          return `<option value="${s.id}">${formatSeasonLabel(s)}${settledTag}</option>`;
+        })
+        .join("");
+
+      // Which season to open on when nothing was picked in this tab: see
+      // defaultSeasonId. Only sessionStorage remembers a choice, so
+      // tomorrow opens on the current season while moving between pages
+      // keeps the one being worked on.
+      const remembered = sessionStorage.getItem(seasonStorageKey);
+      if (remembered && seasons.some((s) => String(s.id) === remembered)) {
+        seasonEl.value = remembered;
+      } else {
+        seasonEl.value = String(defaultSeasonId(seasons));
+      }
+
+      // Assigned rather than added: loadSeasons runs on every club change.
+      seasonEl.onchange = () => {
+        // sessionStorage only: a choice lasts this visit.
+        sessionStorage.setItem(seasonStorageKey, seasonEl.value);
+        onSeasonChange(seasonEl.value);
+        flashSeasonContent();
+      };
+
       onSeasonChange(seasonEl.value);
-      flashSeasonContent();
+    }
+
+    clubEl.onchange = () => {
+      rememberId(CLUB_STORAGE_KEY, clubEl.value);
+      markDeveloperView(shownClubs, clubEl);
+      loadSeasons(true).catch((e) => {
+        console.error("Could not load seasons:", e);
+        if (onError) onError(e);
+      });
     };
 
-    onSeasonChange(seasonEl.value);
-  }
-
-  clubEl.onchange = () => {
-    rememberId(CLUB_STORAGE_KEY, clubEl.value);
-    markDeveloperView(shownClubs, clubEl);
-    loadSeasons(true).catch((e) => {
-      console.error("Could not load seasons:", e);
-      if (onError) onError(e);
-    });
-  };
-
-  await loadSeasons(false);
+    await loadSeasons(false);
   }
 }

@@ -46,24 +46,12 @@ const _API_ERROR_PATTERNS = [
     () => "有 LINE 帳號的人不能被合併掉，只能合併手動輸入的名字",
   ],
   [/^Both are down for the same game/, () => "這兩個人在同一場都有紀錄，請先處理那一場再合併"],
-  [
-    /^(.+?) is no longer in this club$/,
-    (m) => `「${m[1]}」已經不在這個球隊了，請直接輸入名字報名`,
-  ],
+  [/^(.+?) is no longer in this club$/, (m) => `「${m[1]}」已經不在這個球隊了，請直接輸入名字報名`],
   [/^Only this club's organizer can do that$/, () => "只有管理員可以這麼做"],
   [/^This is the club's only organizer$/, () => "這是球隊唯一的管理員，不能移除"],
-  [
-    /^Still a fixed member of a season/,
-    () => "仍是某一季的固定成員，請先將此人從該季名單移除",
-  ],
-  [
-    /^Still has money to settle with this club/,
-    () => "還有未結清的款項，請先收款或退款再移除",
-  ],
-  [
-    /^Still signed up for a game to come/,
-    () => "還有尚未進行的報名，請先取消報名再移除",
-  ],
+  [/^Still a fixed member of a season/, () => "仍是某一季的固定成員，請先將此人從該季名單移除"],
+  [/^Still has money to settle with this club/, () => "還有未結清的款項，請先收款或退款再移除"],
+  [/^Still signed up for a game to come/, () => "還有尚未進行的報名，請先取消報名再移除"],
   [/^That player isn't on court for that game$/, () => "此人未列於該場出席名單，無法收取臨打費"],
   [
     /^You can only do that for yourself, unless you're the organizer$/,
@@ -75,22 +63,13 @@ const _API_ERROR_PATTERNS = [
     () => "只能改自己的名字，或是你新增、還沒有帳號的人",
   ],
   [/^You can only set your own gender$/, () => "只能設定自己的性別"],
-  [
-    /^That person has their own account/,
-    () => "此人已有 LINE 帳號，需由本人操作",
-  ],
+  [/^That person has their own account/, () => "此人已有 LINE 帳號，需由本人操作"],
   [/^Those are the same player$/, () => "這是同一個人"],
 
   // Signup, absence, waitlist.
-  [
-    /^(.+?) is already signed up for this game$/,
-    (m) => `${m[1]}已在本場名單上`,
-  ],
+  [/^(.+?) is already signed up for this game$/, (m) => `${m[1]}已在本場名單上`],
   [/^That player is already signed up for this game$/, () => "此人已在本場名單上"],
-  [
-    /^(.+?) is already on the waitlist for this game$/,
-    (m) => `${m[1]}已在本場候補名單上`,
-  ],
+  [/^(.+?) is already on the waitlist for this game$/, (m) => `${m[1]}已在本場候補名單上`],
   [
     /^(.+?) is a fixed member of this season — no need to sign up$/,
     (m) => `${m[1]}是本季固定成員，不需要另外報名`,
@@ -99,10 +78,7 @@ const _API_ERROR_PATTERNS = [
     /^(.+?) is a fixed member of this season and is already expected/,
     (m) => `${m[1]}是本季固定成員，本來就會出席，不能再代打別人`,
   ],
-  [
-    /^This player already has an absence recorded for this game$/,
-    () => "此人本場已請假",
-  ],
+  [/^This player already has an absence recorded for this game$/, () => "此人本場已請假"],
   [/^This absence was cancelled$/, () => "這筆請假已經取消了"],
   [/^Already cancelled$/, () => "已經取消了"],
   [/^Past this season's change deadline for this game$/, () => "已過本場更動期限"],
@@ -167,25 +143,25 @@ const _API_ERROR_PATTERNS = [
   [/^Season (is )?already settled$/, () => "本季已結算"],
   [/^Season is not settled$/, () => "本季尚未結算，無需復原"],
   [/^This settlement has already been undone$/, () => "這次結算已經復原過了"],
-  [
-    /settled — its books can't be deleted$/,
-    () => "有一季已經結算，帳本不能刪除",
-  ],
+  [/settled — its books can't be deleted$/, () => "有一季已經結算，帳本不能刪除"],
   [/^This season has payments recorded/, () => "本季已有收款紀錄，無法刪除"],
   [/^Season has ended$/, () => "本季已結束，無法發送繳費通知"],
   [/^The previous season is not settled$/, () => "上一季結算後可發送繳費通知"],
-  [/^Season can be settled from \d{4}-(\d{2})-(\d{2})$/, (m) => `${Number(m[1])}/${Number(m[2])} 起可結算`],
-  [/^Game on \d{4}-(\d{2})-(\d{2}) has an open slot$/, (m) => `${Number(m[1])}/${Number(m[2])} 尚有缺額，補齊後可結算`],
+  [
+    /^Season can be settled from \d{4}-(\d{2})-(\d{2})$/,
+    (m) => `${Number(m[1])}/${Number(m[2])} 起可結算`,
+  ],
+  [
+    /^Game on \d{4}-(\d{2})-(\d{2}) has an open slot$/,
+    (m) => `${Number(m[1])}/${Number(m[2])} 尚有缺額，補齊後可結算`,
+  ],
   [/^That would make the season's venue cost negative/, () => "這樣會讓場地費變成負的"],
 
   // Not found.
   [/^No club with id \d+$/, () => "找不到這個球隊"],
   [/^No season with id \d+$/, () => "找不到該季別"],
   [/^No game with id \d+$/, () => "找不到該場次"],
-  [
-    /^No game on (\d{4}-\d{2}-\d{2}) in this season$/,
-    (m) => `本季沒有 ${m[1]} 的場次`,
-  ],
+  [/^No game on (\d{4}-\d{2}-\d{2}) in this season$/, (m) => `本季沒有 ${m[1]} 的場次`],
   [/^No absence with id \d+$/, () => "找不到這筆請假"],
   [/^No drop-in with id \d+/, () => "找不到這筆報名"],
   [/^No waitlist entry with id \d+$/, () => "找不到這筆候補"],
@@ -212,10 +188,7 @@ const _API_ERROR_PATTERNS = [
   [/^A night is read with its club$/, () => "請同時選擇球隊與場次"],
   [/^Problem reporting isn't configured yet$/, () => "回報功能尚未設定"],
   [/^Nothing to report$/, () => "沒有內容可以回報"],
-  [
-    /^Couldn't send the report/,
-    () => "送出失敗，請直接聯絡管理員",
-  ],
+  [/^Couldn't send the report/, () => "送出失敗，請直接聯絡管理員"],
   [
     /^(Screenshot is too large|Screenshot isn't valid base64|Screenshot must be)/,
     () => "截圖格式或大小有問題，請重新截圖",

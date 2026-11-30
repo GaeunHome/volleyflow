@@ -34,7 +34,9 @@ async function inviteToken() {
   const clubs = await (await fetch(`${API}/clubs`, { headers: bearer(ORGANIZER) })).json();
   const club = clubs.find((c) => c.name === CLUB);
   if (!club) throw new Error("the seed club isn't there — run seed_dev.py first");
-  const invite = await (await fetch(`${API}/clubs/${club.id}/invite`, { headers: bearer(ORGANIZER) })).json();
+  const invite = await (
+    await fetch(`${API}/clubs/${club.id}/invite`, { headers: bearer(ORGANIZER) })
+  ).json();
   return { clubId: club.id, token: invite.token };
 }
 
@@ -55,7 +57,9 @@ const heroSays = (page) =>
   page.evaluate(() => document.getElementById("hero-wrap").innerText.replace(/\s+/g, " ").trim());
 const waitForText = (page, pattern) =>
   page
-    .waitForFunction((src) => new RegExp(src).test(document.body.innerText), pattern.source, { timeout: 20000 })
+    .waitForFunction((src) => new RegExp(src).test(document.body.innerText), pattern.source, {
+      timeout: 20000,
+    })
     .catch(() => {});
 
 async function statusIn(name, clubId) {
@@ -66,7 +70,9 @@ async function statusIn(name, clubId) {
       body: JSON.stringify({ id_token: `dev:${encodeURIComponent(name)}`, display_name: name }),
     })
   ).json();
-  const clubs = await (await fetch(`${API}/players/${me.id}/clubs`, { headers: bearer(name) })).json();
+  const clubs = await (
+    await fetch(`${API}/players/${me.id}/clubs`, { headers: bearer(name) })
+  ).json();
   const mine = Array.isArray(clubs) ? clubs.find((c) => c.id === clubId) : null;
   return mine ? mine.status : "none";
 }
@@ -74,7 +80,7 @@ async function statusIn(name, clubId) {
 (async () => {
   const browser = await chromium.launch({ channel: "msedge" });
   const { clubId, token } = await inviteToken();
-  const stranger = "新朋友" + (Date.now() % 100000);
+  const stranger = `新朋友${Date.now() % 100000}`;
   const link = `${BASE}/member.html?invite=${encodeURIComponent(token)}&as=${encodeURIComponent(stranger)}`;
 
   // 1. The link names the club and offers the two ways to ask.
@@ -83,7 +89,9 @@ async function statusIn(name, clubId) {
   const first = await heroSays(page);
   report("an invite link names the club and offers 固定成員 / 臨打成員", [
     ...(first.includes(`加入「${CLUB}」`) ? [] : [`the screen says: ${first.slice(0, 80)}`]),
-    ...(first.includes("臨打成員") && first.includes("固定成員") ? [] : ["the two buttons aren't both there"]),
+    ...(first.includes("臨打成員") && first.includes("固定成員")
+      ? []
+      : ["the two buttons aren't both there"]),
   ]);
 
   // 2. Asking says it's been sent, and the server has them waiting.
@@ -113,11 +121,21 @@ async function statusIn(name, clubId) {
   await again.page.close();
 
   // 4. The organizer sees a count on 管理, and approves from 管理成員.
-  const home = await open(browser, `${BASE}/member.html?as=${encodeURIComponent(ORGANIZER)}`, clubId);
-  await home.page.waitForSelector("#manage-badge:not([hidden])", { timeout: 20000 }).catch(() => {});
+  const home = await open(
+    browser,
+    `${BASE}/member.html?as=${encodeURIComponent(ORGANIZER)}`,
+    clubId
+  );
+  await home.page
+    .waitForSelector("#manage-badge:not([hidden])", { timeout: 20000 })
+    .catch(() => {});
   const badge = await home.page.evaluate(() => {
     const el = document.getElementById("manage-badge");
-    return { hidden: el.hidden, text: el.textContent, href: document.getElementById("manage-link").getAttribute("href") };
+    return {
+      hidden: el.hidden,
+      text: el.textContent,
+      href: document.getElementById("manage-link").getAttribute("href"),
+    };
   });
   report("the organizer's 管理 carries a count and leads to 管理成員", [
     ...(!badge.hidden && Number(badge.text) >= 1 ? [] : [`badge: ${JSON.stringify(badge)}`]),
@@ -126,13 +144,21 @@ async function statusIn(name, clubId) {
   ]);
   await home.page.close();
 
-  const members = await open(browser, `${BASE}/organizer-members.html?as=${encodeURIComponent(ORGANIZER)}`, clubId);
-  await members.page.waitForSelector("#requests-section:not([hidden])", { timeout: 20000 }).catch(() => {});
+  const members = await open(
+    browser,
+    `${BASE}/organizer-members.html?as=${encodeURIComponent(ORGANIZER)}`,
+    clubId
+  );
+  await members.page
+    .waitForSelector("#requests-section:not([hidden])", { timeout: 20000 })
+    .catch(() => {});
   const row = members.page.locator("#requests-list .pool-row", { hasText: stranger });
   await row
     .locator("button", { hasText: "臨打", exact: true })
     .click()
-    .catch((e) => members.errors.push(`couldn't press 臨打 on ${stranger}: ${String(e).slice(0, 100)}`));
+    .catch((e) =>
+      members.errors.push(`couldn't press 臨打 on ${stranger}: ${String(e).slice(0, 100)}`)
+    );
   await members.page.waitForTimeout(2500);
   const approved = await statusIn(stranger, clubId);
   report("pressing 臨打 in 待核准 lets them in", [
@@ -142,15 +168,23 @@ async function statusIn(name, clubId) {
   await members.page.close();
 
   // 5. Now the same person opening the app is in the club.
-  const inside = await open(browser, `${BASE}/member.html?as=${encodeURIComponent(stranger)}`, clubId);
+  const inside = await open(
+    browser,
+    `${BASE}/member.html?as=${encodeURIComponent(stranger)}`,
+    clubId
+  );
   await inside.page
-    .waitForFunction((n) => document.getElementById("club-chip-name").textContent === n, CLUB, { timeout: 20000 })
+    .waitForFunction((n) => document.getElementById("club-chip-name").textContent === n, CLUB, {
+      timeout: 20000,
+    })
     .catch(() => {});
   await inside.page.waitForTimeout(1500);
   const now = await heroSays(inside.page);
   report("once approved, opening the app lands in the club", [
     ...(/已送出申請|找不到/.test(now) ? [`the screen says: ${now.slice(0, 80)}`] : []),
-    ...((await inside.page.textContent("#club-chip-name")) === CLUB ? [] : ["the club chip doesn't name the club"]),
+    ...((await inside.page.textContent("#club-chip-name")) === CLUB
+      ? []
+      : ["the club chip doesn't name the club"]),
     ...inside.errors,
   ]);
   await inside.page.close();
@@ -158,7 +192,7 @@ async function statusIn(name, clubId) {
   // 6. A forged link goes nowhere, and says so.
   const forged = await open(
     browser,
-    `${BASE}/member.html?invite=${clubId}.00000000000000000000&as=${encodeURIComponent(stranger + "乙")}`
+    `${BASE}/member.html?invite=${clubId}.00000000000000000000&as=${encodeURIComponent(`${stranger}乙`)}`
   );
   await waitForText(forged.page, /找不到這個球隊|加入「/);
   const says = await heroSays(forged.page);
@@ -168,6 +202,8 @@ async function statusIn(name, clubId) {
   ]);
 
   await browser.close();
-  console.log(failed ? `\n${failed} 項有問題。` : "\n從邀請連結申請、被核准、進到球隊，每一步都正常。");
+  console.log(
+    failed ? `\n${failed} 項有問題。` : "\n從邀請連結申請、被核准、進到球隊，每一步都正常。"
+  );
   process.exit(failed ? 1 : 0);
 })();

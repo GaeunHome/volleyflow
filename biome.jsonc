@@ -1,0 +1,60 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.7/schema.json",
+  "files": {
+    "includes": [
+      "frontend/js/**/*.js",
+      "frontend/css/**/*.css",
+      "tests/frontend/**/*.js",
+      "tests/visual/*.js"
+    ]
+  },
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 100,
+    "lineEnding": "auto"
+  },
+  "javascript": {
+    "formatter": {
+      "quoteStyle": "double",
+      "semicolons": "always",
+      "trailingCommas": "es5"
+    }
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended",
+      "correctness": {
+        // The pages are plain scripts sharing one global scope, with no
+        // modules: a function defined in js/common/ is called from a page
+        // script or an onclick attribute, which no linter can see.
+        "noUnusedVariables": "off",
+        // Callbacks keep the parameters of the signature they implement.
+        "noUnusedFunctionParameters": "off"
+      },
+      "complexity": {
+        // `a && a.b` and `a?.b` differ when `a` is 0 or "": the fix is not
+        // behaviour-preserving, so optional chaining is used by hand.
+        "useOptionalChain": "off",
+        // `[hidden] { display: none !important; }` has to beat a class's own
+        // display rule.
+        "noImportantStyles": "off"
+      },
+      "performance": {
+        // innerText and textContent differ on hidden text and line breaks.
+        "useDomNodeTextContent": "off"
+      },
+      "style": {
+        // Reordering rules to satisfy it would change which one wins.
+        "noDescendingSpecificity": "off"
+      },
+      "suspicious": {
+        // Its fix, Object.hasOwn, needs iOS 15.4; the pages otherwise run on
+        // the older in-app browsers LINE uses (ES2020, iOS 13.4).
+        "noPrototypeBuiltins": "off"
+      }
+    }
+  }
+}

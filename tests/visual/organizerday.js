@@ -65,10 +65,18 @@ function inDays(days) {
     "Content-Type": "application/json",
   });
 
-  await post(`/clubs/${club.id}/join`, { invite: invite.token, wants_fixed_membership: true }, asPlayer(MEMBER));
+  await post(
+    `/clubs/${club.id}/join`,
+    { invite: invite.token, wants_fixed_membership: true },
+    asPlayer(MEMBER)
+  );
   await post(`/clubs/${club.id}/members/${member.id}/approve`, { as_fixed: true });
   // Left waiting on purpose: this is what 待辦 has to notice.
-  await post(`/clubs/${club.id}/join`, { invite: invite.token, wants_fixed_membership: false }, asPlayer(NEWCOMER));
+  await post(
+    `/clubs/${club.id}/join`,
+    { invite: invite.token, wants_fixed_membership: false },
+    asPlayer(NEWCOMER)
+  );
 
   const season = await post(`/clubs/${club.id}/seasons`, {
     total_venue_cost: "900",
@@ -102,7 +110,11 @@ function inDays(days) {
     await page.waitForSelector("#todo-backdrop:not([hidden])", { timeout: 10000 });
     const sheet = await page.evaluate(() => ({
       rows: document.querySelectorAll("#todo-list .todo-row").length,
-      text: document.getElementById("todo-list").innerText.replace(/\s+/g, " ").trim().slice(0, 120),
+      text: document
+        .getElementById("todo-list")
+        .innerText.replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 120),
     }));
     report("總覽的待辦說得出今天要處理什麼", [
       ...(todo.main.includes("等待核准") || sheet.text.includes("等待核准")
@@ -149,7 +161,9 @@ function inDays(days) {
       ...(waitingShown ? [] : ["名單頁上沒有待核准的區塊"]),
       ...(status === "active" ? [] : [`${NEWCOMER} 的會籍還是 ${status}`]),
       // The evidence, not just the verdict.
-      ...(status === "active" ? [] : [`核准的回應: ${approvals.join(" | ") || "（一個請求都沒送出）"}`]),
+      ...(status === "active"
+        ? []
+        : [`核准的回應: ${approvals.join(" | ") || "（一個請求都沒送出）"}`]),
     ]);
 
     // Somebody to cover the night nobody is covering.
@@ -169,9 +183,13 @@ function inDays(days) {
     await page.fill(`[data-sub-name="${absenceId}"]`, SUB);
     await page.click(`[data-confirm-sub="${absenceId}"]`);
     await page.waitForTimeout(2500);
-    const covered = (await get(`/seasons/${season.id}`)).games[0].absences.find((a) => a.id === absenceId);
+    const covered = (await get(`/seasons/${season.id}`)).games[0].absences.find(
+      (a) => a.id === absenceId
+    );
     report("管理員可以替沒人代打的那一場指定人選", [
-      ...(covered && covered.filled_by === SUB ? [] : [`伺服器上記到的代打是 ${covered && covered.filled_by}`]),
+      ...(covered && covered.filled_by === SUB
+        ? []
+        : [`伺服器上記到的代打是 ${covered && covered.filled_by}`]),
     ]);
 
     // The money, and the tap that shouldn't have happened.
@@ -179,7 +197,9 @@ function inDays(days) {
     await page.waitForSelector("#ledger-tabs:not([hidden])", { timeout: 25000 });
     await page.waitForTimeout(1500);
     const collected = await page.evaluate((who) => {
-      const row = [...document.querySelectorAll("#fee-list .m-row")].find((r) => r.innerText.includes(who));
+      const row = [...document.querySelectorAll("#fee-list .m-row")].find((r) =>
+        r.innerText.includes(who)
+      );
       if (!row || !row.querySelector(".paid")) return false;
       row.querySelector(".paid").click();
       return true;

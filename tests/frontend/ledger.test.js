@@ -59,7 +59,11 @@ test("owing money offers to collect it, and shows why", () => {
   );
   assert.match(html, /應收 \$2585/);
   assert.match(html, /已收/);
-  assert.match(html, /上季餘額扣除 <b>\$470/, "the carried credit has to be visible, not just netted");
+  assert.match(
+    html,
+    /上季餘額扣除 <b>\$470/,
+    "the carried credit has to be visible, not just netted"
+  );
 });
 
 test("the 季費 page leaves out a season booked for later", () => {
@@ -180,7 +184,7 @@ test("a settled member is shown as settled, with nothing to press", () => {
 test("names are escaped — they come from LINE profiles", () => {
   const html = moneyRowHtml(
     4,
-    '<img src=x onerror=alert(1)>',
+    "<img src=x onerror=alert(1)>",
     null,
     splitLedger(row(0, 0, 0)),
     null,
@@ -195,7 +199,13 @@ test("a guest's row names who to collect the cash from", () => {
   // "小明 應收 $235" and no way to know who to ask.
   const { splitLedger, moneyRowHtml, applyBalances } = load("organizer-ledger.html");
   applyBalances([
-    { player_id: 7, balance: "-235", season_total: "-235", season_fee_charged: "0", brought_by: "周安" },
+    {
+      player_id: 7,
+      balance: "-235",
+      season_total: "-235",
+      season_fee_charged: "0",
+      brought_by: "周安",
+    },
   ]);
 
   const html = moneyRowHtml(7, "小明", "male", splitLedger(row(-235, -235, 0)), null, null);
@@ -206,7 +216,13 @@ test("a guest's row names who to collect the cash from", () => {
 test("someone who signed themselves up gets no such tag", () => {
   const { splitLedger, moneyRowHtml, applyBalances } = load("organizer-ledger.html");
   applyBalances([
-    { player_id: 8, balance: "-235", season_total: "-235", season_fee_charged: "0", brought_by: null },
+    {
+      player_id: 8,
+      balance: "-235",
+      season_total: "-235",
+      season_fee_charged: "0",
+      brought_by: null,
+    },
   ]);
 
   const html = moneyRowHtml(8, "Jason", "male", splitLedger(row(-235, -235, 0)), null, null);

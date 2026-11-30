@@ -18,19 +18,13 @@ if config.config_file_name is not None:
 
 # DATABASE_URL comes from .env (or a real env var in deployment), not
 # alembic.ini, so the connection string never has to live in a committed
-# file. database_url() is shared with the app so a URL that runs the
-# server also runs a migration — CI pasted Neon's own `postgresql://`
-# into a secret and only found out at connect time that it means
-# psycopg2.
+# file. database_url() is shared with the app, so the URL that runs the
+# server runs a migration too — including the translation of a plain
+# `postgresql://` URL to the psycopg 3 driver.
 load_dotenv()
 config.set_main_option("sqlalchemy.url", database_url())
 
 target_metadata = Base.metadata
-
-# other values from the config, defined by the needs of env.py,
-# can be acquired:
-# my_important_option = config.get_main_option("my_important_option")
-# ... etc.
 
 
 def run_migrations_offline() -> None:

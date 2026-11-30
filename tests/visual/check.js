@@ -7,18 +7,30 @@ const FRONTEND = path.join(__dirname, "..", "..", "frontend");
 const OUT = path.join(__dirname, "shots");
 
 const SEASON = {
-  id: 1, capacity: 18, minimum_roster: 12, share_per_game: "205", ac_surcharge: "540",
-  game_start_time: "18:30:00", game_end_time: "22:00:00", location: "晴光館",
+  id: 1,
+  capacity: 18,
+  minimum_roster: 12,
+  share_per_game: "205",
+  ac_surcharge: "540",
+  game_start_time: "18:30:00",
+  game_end_time: "22:00:00",
+  location: "晴光館",
   change_deadline_hours: 24,
   members: Array.from({ length: 18 }, (_, i) => ({
-    id: i + 1, name: i === 0 ? "周恆" : "成員" + (i + 1),
-    gender: i < 12 ? "male" : "female", linked: i % 3 !== 0,
+    id: i + 1,
+    name: i === 0 ? "周恆" : `成員${i + 1}`,
+    gender: i < 12 ? "male" : "female",
+    linked: i % 3 !== 0,
   })),
 };
 
 const GAME = {
-  id: 10, date: "2026-10-06", status: "scheduled", locked: false,
-  air_conditioned: true, share: "235",
+  id: 10,
+  date: "2026-10-06",
+  status: "scheduled",
+  locked: false,
+  air_conditioned: true,
+  share: "235",
   absences: [
     { id: 100, player_name: "成員2", covered_by: "Momo" },
     // The other branch of the absent row's controls: nobody covering, so
@@ -29,13 +41,28 @@ const GAME = {
     { id: 101, player_name: "成員3", covered_by: null },
   ],
   confirmed_drop_ins: [
-    { id: 200, player_id: 90, player_name: "Momo", gender: "male", covering: "成員2", linked: false },
+    {
+      id: 200,
+      player_id: 90,
+      player_name: "Momo",
+      gender: "male",
+      covering: "成員2",
+      linked: false,
+    },
     // The longest name on the sheet, carrying both notes at once — 臨打
     // plus who brought them. That pairing is the row most likely to grow
     // taller than its neighbours, and without brought_by_name in this
     // fixture the second note never renders and 每一列都一樣高 measures
     // nothing.
-    { id: 201, player_id: 91, player_name: "WenChiao +1 女", gender: "female", covering: null, linked: false, brought_by_name: "周恆" },
+    {
+      id: 201,
+      player_id: 91,
+      player_name: "WenChiao +1 女",
+      gender: "female",
+      covering: null,
+      linked: false,
+      brought_by_name: "周恆",
+    },
   ],
   waitlist_entries: [{ id: 300, player_name: "測試", gender: "male" }],
 };
@@ -49,16 +76,15 @@ check("每一列都一樣高", (m) => {
 });
 
 check("名單列的文字沒有被裁掉", (m) =>
-  m.clipped.length ? `被容器切掉: ${m.clipped.join("、")}` : null);
+  m.clipped.length ? `被容器切掉: ${m.clipped.join("、")}` : null
+);
 
 check("「誰報名的」標籤沒有被別條規則蓋掉", (m) => {
   // Guard first: a fixture with no such tag would make every assertion
   // below vacuously true — a probe that measures nothing reads exactly
   // like a probe that finds nothing wrong.
   if (!m.byTags.length) return "fixture 裡沒有「誰報名的」標籤，這條檢查量不到東西";
-  const loud = m.byTags.filter(
-    (t) => t.bg !== "rgba(0, 0, 0, 0)" && t.bg !== "transparent"
-  );
+  const loud = m.byTags.filter((t) => t.bg !== "rgba(0, 0, 0, 0)" && t.bg !== "transparent");
   return loud.length
     ? `標籤還留著藥丸底色（${loud.map((t) => `${t.tab} ${t.bg}`).join("、")}），` +
         `左右內距卻是 ${loud[0].padLeft}，字會貼著邊`
@@ -76,10 +102,12 @@ check("分頁按鈕夠大（手指點得到，至少 40px）", (m) => {
 });
 
 check("沒有元素超出畫面", (m) =>
-  m.overflowing.length ? `超出邊界: ${m.overflowing.join(", ")}` : null);
+  m.overflowing.length ? `超出邊界: ${m.overflowing.join(", ")}` : null
+);
 
 check("所有輸入欄位至少 16px（不然 iOS 會放大）", (m) =>
-  m.smallInputs.length ? `字級過小: ${m.smallInputs.join(", ")}` : null);
+  m.smallInputs.length ? `字級過小: ${m.smallInputs.join(", ")}` : null
+);
 
 check("可點擊的東西至少 32px 高（手指按得到）", (m) => {
   const small = m.tapTargets.filter((t) => t.h < 32);
@@ -177,16 +205,17 @@ check(`按鈕文字在最窄手機上留有餘裕（文字寬 ÷ 可用寬 < ${F
   if (!m.buttons || !m.buttons.length) return "沒有量到任何按鈕";
   const tight = m.buttons.filter((b) => b.fill >= FILL_LIMIT);
   return tight.length
-    ? `太擠（請縮短文字）: ${tight
-        .map((b) => `${b.label} ${b.fill.toFixed(2)}`)
-        .join("、")}`
+    ? `太擠（請縮短文字）: ${tight.map((b) => `${b.label} ${b.fill.toFixed(2)}`).join("、")}`
     : null;
 });
 
 (async () => {
   let measured;
   const browser = await chromium.launch({ channel: "msedge" });
-  const page = await browser.newPage({ viewport: { width: 390, height: 900 }, deviceScaleFactor: 2 });
+  const page = await browser.newPage({
+    viewport: { width: 390, height: 900 },
+    deviceScaleFactor: 2,
+  });
 
   // Written into frontend/ and opened from there rather than injected
   // with setContent: that page's base URL is about:blank, so its
@@ -194,9 +223,9 @@ check(`按鈕文字在最窄手機上留有餘裕（文字寬 ÷ 可用寬 < ${F
   const scratch = path.join(FRONTEND, "__visual-check.html");
   // The shared scripts, in the order member.html loads them.
   const commonScripts = [
-    ...fs.readFileSync(path.join(FRONTEND, "member.html"), "utf-8").matchAll(
-      /<script src="js\/common\/[^"]+"><\/script>/g
-    ),
+    ...fs
+      .readFileSync(path.join(FRONTEND, "member.html"), "utf-8")
+      .matchAll(/<script src="js\/common\/[^"]+"><\/script>/g),
   ]
     .map((m) => m[0])
     .join("\n");
@@ -208,155 +237,164 @@ check(`按鈕文字在最窄手機上留有餘裕（文字寬 ÷ 可用寬 < ${F
     "utf-8"
   );
   try {
-    await page.goto("file://" + scratch.split(path.sep).join("/"));
+    await page.goto(`file://${scratch.split(path.sep).join("/")}`);
     await page.waitForFunction(() => typeof renderGameDetail === "function");
-  await page.evaluate(
-    ([season, game]) => {
-      renderGameDetail(document.getElementById("out"), season, game, {
-        viewerName: "周恆", clubMembers: [],
-        onRecordAbsence() {}, onCancelAbsence() {}, onRemoveDropIn() {},
-        onLeaveWaitlist() {}, onAssignSubstitute() {}, onCancelSubstitute() {},
-        onAddDropIn() {},
-      });
-    },
-    [SEASON, GAME]
-  );
+    await page.evaluate(
+      ([season, game]) => {
+        renderGameDetail(document.getElementById("out"), season, game, {
+          viewerName: "周恆",
+          clubMembers: [],
+          onRecordAbsence() {},
+          onCancelAbsence() {},
+          onRemoveDropIn() {},
+          onLeaveWaitlist() {},
+          onAssignSubstitute() {},
+          onCancelSubstitute() {},
+          onAddDropIn() {},
+        });
+      },
+      [SEASON, GAME]
+    );
 
     measured = await page.evaluate(() => {
-    const wrap = document.querySelector(".wrap").getBoundingClientRect();
-    const round = (n) => Math.round(n * 100) / 100;
-    const out = document.getElementById("out");
+      const wrap = document.querySelector(".wrap").getBoundingClientRect();
+      const round = (n) => Math.round(n * 100) / 100;
+      const out = document.getElementById("out");
 
-    // The three groups are tabs now, so only one panel is on screen at
-    // a time — measuring them all at once would report the hidden ones
-    // as zero-height and call the rows inconsistent. Each tab is shown
-    // in turn and measured while it is actually visible, which also
-    // proves every tab renders at all.
-    const rows = [];
-    const clipped = [];
-    const byTags = [];
-    const tabs = [];
-    for (const key of ["attending", "absent", "queued"]) {
-      showGameDetailTab(out, key);
-      const panel = out.querySelector(`[data-gd-panel="${key}"]`);
-      tabs.push({ key, visible: !panel.hidden, height: round(panel.getBoundingClientRect().height) });
-      for (const r of panel.querySelectorAll(".att-row")) {
-        rows.push({ tab: key, cls: r.className, h: round(r.getBoundingClientRect().height) });
-        // Text clipped inside a row, which neither the equal-height check
-        // nor the overflow check can see: a flex child shrinks and clips
-        // its text without changing the row. The inline .att-note reports
-        // clientWidth 0, so the box doing the clipping is measured. The
-        // 「X 報名」 tag must also lose its pill background on a 臨打 row,
-        // which needs the qualified selector (specificity (0,3,0)).
-        for (const n of r.querySelectorAll(".att-note.by")) {
-          const cs = getComputedStyle(n);
-          byTags.push({ tab: key, bg: cs.backgroundColor, padLeft: cs.paddingLeft });
-        }
-        for (const e of r.querySelectorAll("*")) {
-          // .att-who is the one thing allowed to be shortened — a long
-          // name ellipsises on purpose, so the reader can see it was
-          // cut. Everything else cut here is cut mid-glyph with nothing
-          // to say so, which is the bug. Deliberately not exempting
-          // "anything with text-overflow: ellipsis": adding that
-          // property to a box would then silence this check rather than
-          // make the content fit.
-          if (e.classList.contains("att-who")) continue;
-          if (e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 1) {
-            clipped.push(
-              `${key} ${e.className || e.tagName} 少了 ${Math.round(e.scrollWidth - e.clientWidth)}px`
-            );
+      // The three groups are tabs now, so only one panel is on screen at
+      // a time — measuring them all at once would report the hidden ones
+      // as zero-height and call the rows inconsistent. Each tab is shown
+      // in turn and measured while it is actually visible, which also
+      // proves every tab renders at all.
+      const rows = [];
+      const clipped = [];
+      const byTags = [];
+      const tabs = [];
+      for (const key of ["attending", "absent", "queued"]) {
+        showGameDetailTab(out, key);
+        const panel = out.querySelector(`[data-gd-panel="${key}"]`);
+        tabs.push({
+          key,
+          visible: !panel.hidden,
+          height: round(panel.getBoundingClientRect().height),
+        });
+        for (const r of panel.querySelectorAll(".att-row")) {
+          rows.push({ tab: key, cls: r.className, h: round(r.getBoundingClientRect().height) });
+          // Text clipped inside a row, which neither the equal-height check
+          // nor the overflow check can see: a flex child shrinks and clips
+          // its text without changing the row. The inline .att-note reports
+          // clientWidth 0, so the box doing the clipping is measured. The
+          // 「X 報名」 tag must also lose its pill background on a 臨打 row,
+          // which needs the qualified selector (specificity (0,3,0)).
+          for (const n of r.querySelectorAll(".att-note.by")) {
+            const cs = getComputedStyle(n);
+            byTags.push({ tab: key, bg: cs.backgroundColor, padLeft: cs.paddingLeft });
+          }
+          for (const e of r.querySelectorAll("*")) {
+            // .att-who is the one thing allowed to be shortened — a long
+            // name ellipsises on purpose, so the reader can see it was
+            // cut. Everything else cut here is cut mid-glyph with nothing
+            // to say so, which is the bug. Deliberately not exempting
+            // "anything with text-overflow: ellipsis": adding that
+            // property to a box would then silence this check rather than
+            // make the content fit.
+            if (e.classList.contains("att-who")) continue;
+            if (e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 1) {
+              clipped.push(
+                `${key} ${e.className || e.tagName} 少了 ${Math.round(e.scrollWidth - e.clientWidth)}px`
+              );
+            }
           }
         }
       }
-    }
-    // The substitute picker, opened. It is hidden by default, so
-    // nothing above would ever have measured it — and the 性別 select
-    // was overflowing the panel on a phone, which is exactly the class
-    // of bug this file exists for.
-    showGameDetailTab(out, "absent");
-    const opener = out.querySelector("[data-toggle-sub]");
-    let picker = null;
-    if (opener) {
-      opener.click();
-      const panel = out.querySelector(".picker");
-      if (panel) {
-        const box = panel.getBoundingClientRect();
-        picker = {
-          overflowing: [...panel.querySelectorAll("*")]
-            .filter((e) => e.getBoundingClientRect().right > box.right + 0.5)
-            .map((e) => e.className || e.tagName),
-          smallInputs: [...panel.querySelectorAll("input, select")]
-            .filter((e) => parseFloat(getComputedStyle(e).fontSize) < 16)
-            .map((e) => e.className || e.tagName),
-        };
+      // The substitute picker, opened. It is hidden by default, so
+      // nothing above would ever have measured it — and the 性別 select
+      // was overflowing the panel on a phone, which is exactly the class
+      // of bug this file exists for.
+      showGameDetailTab(out, "absent");
+      const opener = out.querySelector("[data-toggle-sub]");
+      let picker = null;
+      if (opener) {
+        opener.click();
+        const panel = out.querySelector(".picker");
+        if (panel) {
+          const box = panel.getBoundingClientRect();
+          picker = {
+            overflowing: [...panel.querySelectorAll("*")]
+              .filter((e) => e.getBoundingClientRect().right > box.right + 0.5)
+              .map((e) => e.className || e.tagName),
+            smallInputs: [...panel.querySelectorAll("input, select")]
+              .filter((e) => parseFloat(getComputedStyle(e).fontSize) < 16)
+              .map((e) => e.className || e.tagName),
+          };
+        }
       }
-    }
-    showGameDetailTab(out, "attending");
+      showGameDetailTab(out, "attending");
 
-    // A control mid-request. Measured rather than trusted: the label has
-    // to give way to the spinner, the button has to stop taking taps,
-    // and the box must not resize — a button that changes width while
-    // you are waiting moves everything beside it.
-    const probe = document.querySelector("button.mini-action") ||
-      document.querySelector("button");
-    let busy = null;
-    if (probe) {
-      const before = probe.getBoundingClientRect().width;
-      const release = markBusy(probe);
-      // markBusy waits before showing anything; force it for the measure.
-      probe.classList.add("is-busy");
-      const style = getComputedStyle(probe);
-      busy = {
-        disabled: probe.disabled === true,
-        spinner: getComputedStyle(probe, "::after").content !== "none",
-        labelVisible: style.color !== "rgba(0, 0, 0, 0)" && style.color !== "transparent",
-        widthChange: Math.round(probe.getBoundingClientRect().width - before),
+      // A control mid-request. Measured rather than trusted: the label has
+      // to give way to the spinner, the button has to stop taking taps,
+      // and the box must not resize — a button that changes width while
+      // you are waiting moves everything beside it.
+      const probe =
+        document.querySelector("button.mini-action") || document.querySelector("button");
+      let busy = null;
+      if (probe) {
+        const before = probe.getBoundingClientRect().width;
+        const release = markBusy(probe);
+        // markBusy waits before showing anything; force it for the measure.
+        probe.classList.add("is-busy");
+        const style = getComputedStyle(probe);
+        busy = {
+          disabled: probe.disabled === true,
+          spinner: getComputedStyle(probe, "::after").content !== "none",
+          labelVisible: style.color !== "rgba(0, 0, 0, 0)" && style.color !== "transparent",
+          widthChange: Math.round(probe.getBoundingClientRect().width - before),
+        };
+        release();
+        probe.classList.remove("is-busy");
+      }
+
+      return {
+        busy,
+        picker,
+        rows,
+        clipped,
+        byTags,
+        tabs,
+        tabTargets: [...document.querySelectorAll(".gd-tab")].map((t) =>
+          round(t.getBoundingClientRect().height)
+        ),
+        overflowing: [...document.querySelectorAll(".wrap *")]
+          .filter((e) => !e.closest("[hidden]"))
+          .filter((e) => e.getBoundingClientRect().right > wrap.right + 0.5)
+          .map((e) => e.className || e.tagName),
+        // input/select/textarea only: iOS zooms the page when a *text
+        // field* under 16px takes focus. A small button doesn't do that —
+        // its problem is being hard to hit, which is measured separately.
+        smallInputs: [...document.querySelectorAll("input, select, textarea")]
+          .filter((e) => parseFloat(getComputedStyle(e).fontSize) < 16)
+          .map((e) => e.className || e.tagName),
+        // Every tappable thing on screen, by height. Apple asks for 44pt,
+        // Google for 48dp; under about 32 is a genuine miss on a phone.
+        tapTargets: [...document.querySelectorAll("button, a")]
+          .filter((e) => !e.closest("[hidden]") && e.getBoundingClientRect().height > 0)
+          .map((e) => ({
+            what: e.className || e.tagName,
+            h: round(e.getBoundingClientRect().height),
+            w: round(e.getBoundingClientRect().width),
+          })),
+        // Growing a hit area past its neighbour is worse than leaving it
+        // small: 遞補 sits beside 移除, and a stray tap removes somebody.
+        tapRows: [...document.querySelectorAll(".roster-note")].map((note) =>
+          [...note.querySelectorAll("button")]
+            .map((b) => {
+              const r = b.getBoundingClientRect();
+              return { what: b.className, left: round(r.left), right: round(r.right) };
+            })
+            .sort((a, b) => a.left - b.left)
+        ),
       };
-      release();
-      probe.classList.remove("is-busy");
-    }
-
-    return {
-      busy,
-      picker,
-      rows,
-      clipped,
-      byTags,
-      tabs,
-      tabTargets: [...document.querySelectorAll(".gd-tab")].map((t) =>
-        round(t.getBoundingClientRect().height)
-      ),
-      overflowing: [...document.querySelectorAll(".wrap *")]
-        .filter((e) => !e.closest("[hidden]"))
-        .filter((e) => e.getBoundingClientRect().right > wrap.right + 0.5)
-        .map((e) => e.className || e.tagName),
-      // input/select/textarea only: iOS zooms the page when a *text
-      // field* under 16px takes focus. A small button doesn't do that —
-      // its problem is being hard to hit, which is measured separately.
-      smallInputs: [...document.querySelectorAll("input, select, textarea")]
-        .filter((e) => parseFloat(getComputedStyle(e).fontSize) < 16)
-        .map((e) => e.className || e.tagName),
-      // Every tappable thing on screen, by height. Apple asks for 44pt,
-      // Google for 48dp; under about 32 is a genuine miss on a phone.
-      tapTargets: [...document.querySelectorAll("button, a")]
-        .filter((e) => !e.closest("[hidden]") && e.getBoundingClientRect().height > 0)
-        .map((e) => ({
-          what: e.className || e.tagName,
-          h: round(e.getBoundingClientRect().height),
-          w: round(e.getBoundingClientRect().width),
-        })),
-      // Growing a hit area past its neighbour is worse than leaving it
-      // small: 遞補 sits beside 移除, and a stray tap removes somebody.
-      tapRows: [...document.querySelectorAll(".roster-note")].map((note) =>
-        [...note.querySelectorAll("button")]
-          .map((b) => {
-            const r = b.getBoundingClientRect();
-            return { what: b.className, left: round(r.left), right: round(r.right) };
-          })
-          .sort((a, b) => a.left - b.left)
-      ),
-    };
-  });
+    });
 
     // The calendar paged across a year: cells must keep their size
     // whichever weekday a month starts on.
@@ -498,10 +536,7 @@ check(`按鈕文字在最窄手機上留有餘裕（文字寬 ÷ 可用寬 < ${F
           const range = document.createRange();
           range.selectNodeContents(b);
           const cs = getComputedStyle(b);
-          const avail =
-            b.clientWidth -
-            parseFloat(cs.paddingLeft) -
-            parseFloat(cs.paddingRight);
+          const avail = b.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
           // On one forced line this is the width the label actually
           // needs. No line count here: under nowrap it is always 1, and
           // reporting it would invite the same inverted reasoning again.
@@ -526,7 +561,7 @@ check(`按鈕文字在最窄手機上留有餘裕（文字寬 ÷ 可用寬 < ${F
   let failed = 0;
   for (const { name, fn } of CHECKS) {
     const problem = fn(measured);
-    console.log((problem ? "FAIL " : "ok   ") + name + (problem ? " — " + problem : ""));
+    console.log((problem ? "FAIL " : "ok   ") + name + (problem ? ` — ${problem}` : ""));
     if (problem) failed += 1;
   }
   console.log(`\n列高: ${measured.rows.map((r) => r.h).join(", ")}`);

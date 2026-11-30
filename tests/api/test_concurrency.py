@@ -28,8 +28,10 @@ _TEST_PLAYER_PREFIX = "ConcurrencyTest-"
 
 
 _PLAYER_CHILDREN = (
-    "DELETE FROM drop_ins"
-    " WHERE player_id = ANY(:ids) OR brought_by_player_id = ANY(:ids)",
+    (
+        "DELETE FROM drop_ins"
+        " WHERE player_id = ANY(:ids) OR brought_by_player_id = ANY(:ids)"
+    ),
     "DELETE FROM absences WHERE player_id = ANY(:ids)",
     "DELETE FROM ledger_entries WHERE player_id = ANY(:ids)",
     "DELETE FROM season_members WHERE player_id = ANY(:ids)",
@@ -67,7 +69,7 @@ def _cleanup(club_id: int, season_id: int) -> None:
         if game_ids:
             for table in ("drop_ins", "absences"):
                 db.execute(
-                    text(f"DELETE FROM {table} WHERE game_id = ANY(:ids)"),
+                    text(f"DELETE FROM {table} WHERE game_id = ANY(:ids)"),  # noqa: S608 — a fixed table name
                     {"ids": game_ids},
                 )
         db.execute(

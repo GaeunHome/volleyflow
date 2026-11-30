@@ -156,9 +156,7 @@ async function loadPage(seasonId) {
     const requests = readPageJson(`/clubs/${clubId}/members?include=pending`);
     const invite = readPageJson(`/clubs/${clubId}/invite`);
     const season = seasonId ? readPageJson(`/seasons/${seasonId}`) : Promise.resolve(null);
-    const pool = seasonId
-      ? readPageJson(`/seasons/${seasonId}/join-pool`)
-      : Promise.resolve([]);
+    const pool = seasonId ? readPageJson(`/seasons/${seasonId}/join-pool`) : Promise.resolve([]);
     const [clubMembers, inviteData, seasonData, poolData] = await Promise.all([
       requests,
       invite,
@@ -240,7 +238,8 @@ function renderRequests() {
   section.hidden = false;
   count.textContent = `${joinRequests.length} 人`;
   if (joinRequests.length === 0) {
-    list.innerHTML = '<div class="request-tree empty"><span class="request-empty">目前沒有待核准的申請</span></div>';
+    list.innerHTML =
+      '<div class="request-tree empty"><span class="request-empty">目前沒有待核准的申請</span></div>';
     return;
   }
   const groups = requestGroups();
@@ -260,7 +259,10 @@ async function approveRequest(playerId, asFixed, btn) {
   if (!person) return;
   const originalName = person.name.replace(/ \(\d+\)$/, "");
   const accountlessMatches = allClubMembers.filter(
-    (member) => member.id !== person.id && member.status === "active" && !member.linked &&
+    (member) =>
+      member.id !== person.id &&
+      member.status === "active" &&
+      !member.linked &&
       (member.name === person.name || member.name === originalName)
   );
   // Never join identities by name automatically, since two people can
@@ -268,19 +270,21 @@ async function approveRequest(playerId, asFixed, btn) {
   // duplicate.
   if (accountlessMatches.length === 1) {
     const existing = accountlessMatches[0];
-    if (confirm(`球隊名單已有「${existing.name}」。\n\n這個 LINE 帳號就是同一位成員嗎？確認後會沿用原有名單與帳務。`)) {
+    if (
+      confirm(
+        `球隊名單已有「${existing.name}」。\n\n這個 LINE 帳號就是同一位成員嗎？確認後會沿用原有名單與帳務。`
+      )
+    ) {
       const done = markBusy(btn);
       try {
-        await postJson(
-          API_BASE,
-          `/clubs/${currentClubId()}/players/${existing.id}/link`,
-          { line_player_id: person.id }
-        );
+        await postJson(API_BASE, `/clubs/${currentClubId()}/players/${existing.id}/link`, {
+          line_player_id: person.id,
+        });
         toast(`已將 ${existing.name} 的 LINE 帳號連結到原有名單`, "good");
         reloadCurrentPage();
       } catch (e) {
         done();
-        toast("連結失敗：" + e.message);
+        toast(`連結失敗：${e.message}`);
       }
       return;
     }
@@ -304,7 +308,7 @@ async function approveRequest(playerId, asFixed, btn) {
     });
   } catch (e) {
     done();
-    toast("核准失敗：" + e.message);
+    toast(`核准失敗：${e.message}`);
     return;
   }
   if (toRoster) {
@@ -329,7 +333,7 @@ async function declineRequest(playerId) {
     await deleteJson(API_BASE, `/clubs/${currentClubId()}/members/${playerId}`);
     toast("已拒絕", "good");
   } catch (e) {
-    toast("拒絕失敗：" + e.message);
+    toast(`拒絕失敗：${e.message}`);
   }
   reloadCurrentPage();
 }
@@ -398,21 +402,20 @@ async function mergeDuplicates(keepId, duplicateIds) {
     }
     toast("已合併", "good");
   } catch (e) {
-    toast("合併失敗：" + e.message);
+    toast(`合併失敗：${e.message}`);
   }
   reloadCurrentPage();
 }
-
 
 // Names come from LINE and must be escaped; see escapeHtml.
 function poolRowHtml(p) {
   const controls = rosterWrites.has(p.id)
     ? '<span class="roster-write-state"><i class="spinner sm" aria-label="儲存中"></i></span>'
     : canEditRoster()
-    ? `
+      ? `
       <button type="button" class="icon-btn add" title="加入本季固定名單" aria-label="加入本季固定名單" onclick="promoteFromPool(${p.id})">＋</button>
       <button type="button" class="icon-btn remove" title="移出球隊" aria-label="移出球隊" onclick="removeFromClub(${p.id})">−</button>`
-    : "";
+      : "";
   return `
     <div class="pool-row${movingPlayerId === p.id ? " roster-row-entering" : ""}" data-player-id="${p.id}">
       <span class="pool-who">
@@ -430,11 +433,15 @@ function renderJoinPool() {
   const others = currentPool || [];
   // Keep an empty 其他成員 group while the roster can be edited, as the place
   // to add a visitor.
-  poolSection.hidden = !currentSeason || currentSeason.settled_at !== null ||
+  poolSection.hidden =
+    !currentSeason ||
+    currentSeason.settled_at !== null ||
     (others.length === 0 && !canEditRoster());
   if (poolSection.hidden) return;
   document.getElementById("pool-count").textContent = `(${others.length})`;
-  list.innerHTML = others.length ? others.map(poolRowHtml).join("") : '<div class="empty">尚無其他成員</div>';
+  list.innerHTML = others.length
+    ? others.map(poolRowHtml).join("")
+    : '<div class="empty">尚無其他成員</div>';
   document.getElementById("guest-button").hidden = !canEditRoster();
 }
 
@@ -486,10 +493,7 @@ function returnToPoolLocally(member) {
 }
 
 function addGuestToPoolLocally(member) {
-  currentPool = [
-    ...currentPool.filter((person) => person.id !== member.id),
-    member,
-  ];
+  currentPool = [...currentPool.filter((person) => person.id !== member.id), member];
   allClubMembers = [
     ...allClubMembers.filter((person) => person.id !== member.id),
     { ...member, role: "member", status: "active" },
@@ -502,9 +506,7 @@ async function promoteFromPool(playerId) {
   if (!player || !canEditRoster() || rosterWrites.has(playerId)) return;
   if (
     seasonHasStarted(currentSeason) &&
-    !confirm(
-      `將「${player.name}」加入本季固定名單後，將記入完整本季季費。確定要更正嗎？`
-    )
+    !confirm(`將「${player.name}」加入本季固定名單後，將記入完整本季季費。確定要更正嗎？`)
   ) {
     return;
   }
@@ -512,19 +514,17 @@ async function promoteFromPool(playerId) {
   addToRosterLocally(player);
   bumpLocalRevision();
   try {
-    const added = await enqueueRequest(() => postJson(
-      API_BASE,
-      `/seasons/${currentSeason.id}/members`,
-      { player_name: player.name }
-    ));
+    const added = await enqueueRequest(() =>
+      postJson(API_BASE, `/seasons/${currentSeason.id}/members`, { player_name: player.name })
+    );
     currentSeason.members = currentSeason.members.map((member) =>
       member.id === playerId ? added : member
     );
     rosterWrites.delete(playerId);
     renderRosterLists();
     const displaced = added.displaced_drop_ins || [];
-    const moved = displaced.map((dropIn) =>
-      `${describeDate(dropIn.game_date).label}的 ${dropIn.player_name}`
+    const moved = displaced.map(
+      (dropIn) => `${describeDate(dropIn.game_date).label}的 ${dropIn.player_name}`
     );
     toast(
       moved.length
@@ -534,7 +534,8 @@ async function promoteFromPool(playerId) {
     );
   } catch (e) {
     currentSeason.members = currentSeason.members.filter((member) => member.id !== playerId);
-    if (!currentPool.some((member) => member.id === playerId)) currentPool = [...currentPool, player];
+    if (!currentPool.some((member) => member.id === playerId))
+      currentPool = [...currentPool, player];
     rosterWrites.delete(playerId);
     bumpLocalRevision();
     renderRosterLists(playerId);
@@ -578,7 +579,7 @@ async function setGender(playerId, gender) {
     if (member) member.gender = previous;
     bumpLocalRevision();
     renderRosterLists();
-    toast("設定性別失敗：" + e.message);
+    toast(`設定性別失敗：${e.message}`);
   }
 }
 
@@ -592,17 +593,19 @@ async function linkToRosterEntry(linePlayerId) {
     toast("本季名單上沒有標示訪客的人可以對應。");
     return;
   }
-  const options = guests.map((m, i) => (i + 1) + ". " + m.name).join("\n");
-  const choice = prompt("這個 LINE 帳號其實是名單上的誰？輸入編號：\n\n" + options);
+  const options = guests.map((m, i) => `${i + 1}. ${m.name}`).join("\n");
+  const choice = prompt(`這個 LINE 帳號其實是名單上的誰？輸入編號：\n\n${options}`);
   if (!choice) return;
   const picked = guests[Number(choice) - 1];
   if (!picked) {
     toast("沒有這個編號");
     return;
   }
-  if (!confirm(`確定「${picked.name}」就是這個 LINE 帳號嗎？
+  if (
+    !confirm(`確定「${picked.name}」就是這個 LINE 帳號嗎？
 
-合併後這個人的帳務紀錄會保留，之後他就能自己請假和報名。`)) {
+合併後這個人的帳務紀錄會保留，之後他就能自己請假和報名。`)
+  ) {
     return;
   }
   try {
@@ -611,7 +614,7 @@ async function linkToRosterEntry(linePlayerId) {
     });
     reloadCurrentPage();
   } catch (e) {
-    toast("合併失敗：" + e.message);
+    toast(`合併失敗：${e.message}`);
   }
 }
 
@@ -619,36 +622,42 @@ async function removeFromClub(playerId) {
   const member = currentPool.find((person) => person.id === playerId);
   if (!member || !canEditRoster() || rosterWrites.has(playerId)) return;
   const name = member.name;
-  if (!confirm(`要把「${name}」移出球隊嗎？
+  if (
+    !confirm(`要把「${name}」移出球隊嗎？
 
-他們之後可以再用邀請連結加入。`)) return;
+他們之後可以再用邀請連結加入。`)
+  )
+    return;
   rosterWrites.add(playerId);
   currentPool = currentPool.filter((person) => person.id !== playerId);
   allClubMembers = allClubMembers.filter((person) => person.id !== playerId);
   bumpLocalRevision();
   renderRosterLists();
   try {
-    await enqueueRequest(() => deleteJson(
-      API_BASE,
-      `/clubs/${currentClubId()}/members/${playerId}`
-    ));
+    await enqueueRequest(() =>
+      deleteJson(API_BASE, `/clubs/${currentClubId()}/members/${playerId}`)
+    );
     rosterWrites.delete(playerId);
     renderRosterLists();
     toast(`已將 ${name} 移出球隊`, "good");
   } catch (e) {
-    if (!currentPool.some((person) => person.id === playerId)) currentPool = [...currentPool, member];
-    if (!allClubMembers.some((person) => person.id === playerId)) allClubMembers = [...allClubMembers, member];
+    if (!currentPool.some((person) => person.id === playerId))
+      currentPool = [...currentPool, member];
+    if (!allClubMembers.some((person) => person.id === playerId))
+      allClubMembers = [...allClubMembers, member];
     rosterWrites.delete(playerId);
     bumpLocalRevision();
     renderRosterLists(playerId);
-    toast("移出球隊失敗：" + e.message);
+    toast(`移出球隊失敗：${e.message}`);
   }
 }
 
-
 function canEditRoster() {
-  return !!currentSeason && currentSeason.settled_at === null &&
-    (!seasonHasStarted(currentSeason) || rosterEditing);
+  return (
+    !!currentSeason &&
+    currentSeason.settled_at === null &&
+    (!seasonHasStarted(currentSeason) || rosterEditing)
+  );
 }
 
 function renderMembers(season) {
@@ -670,13 +679,12 @@ function renderMembers(season) {
     return;
   }
   list.innerHTML = season.members
-    .map(
-      (member) => {
-        const actions = rosterWrites.has(member.id)
-          ? '<span class="roster-write-state"><i class="spinner sm" aria-label="儲存中"></i></span>'
-          : `${genderButtons(member)}
+    .map((member) => {
+      const actions = rosterWrites.has(member.id)
+        ? '<span class="roster-write-state"><i class="spinner sm" aria-label="儲存中"></i></span>'
+        : `${genderButtons(member)}
              ${canEditRoster() ? `<button type="button" class="icon-btn remove" title="從本季固定名單移除" aria-label="從本季固定名單移除 ${escapeHtml(member.name)}" onclick="removeMember(${member.id})">−</button>` : ""}`;
-        return `
+      return `
         <div class="member-row${movingPlayerId === member.id ? " roster-row-entering" : ""}" data-player-id="${member.id}">
           <span class="pool-who">
             ${avatarHtml(member.name, member.avatar_url)}
@@ -687,8 +695,7 @@ function renderMembers(season) {
           </span>
         </div>
       `;
-      }
-    )
+    })
     .join("");
 }
 
@@ -739,7 +746,7 @@ async function addGuest() {
     addGuestToPoolLocally(added);
     toast(`已將 ${added.name} 加入其他成員`, "good");
   } catch (e) {
-    toast("新增訪客失敗：" + e.message);
+    toast(`新增訪客失敗：${e.message}`);
   }
 }
 
@@ -748,9 +755,7 @@ async function removeMember(playerId) {
   if (!member || !canEditRoster() || rosterWrites.has(playerId)) return;
   if (
     seasonHasStarted(currentSeason) &&
-    !confirm(
-      `將「${member.name}」自本季固定名單移除後，將沖銷其本季季費。確定要更正嗎？`
-    )
+    !confirm(`將「${member.name}」自本季固定名單移除後，將沖銷其本季季費。確定要更正嗎？`)
   ) {
     return;
   }
@@ -758,10 +763,9 @@ async function removeMember(playerId) {
   returnToPoolLocally(member);
   bumpLocalRevision();
   try {
-    await enqueueRequest(() => deleteJson(
-      API_BASE,
-      `/seasons/${currentSeason.id}/members/${playerId}`
-    ));
+    await enqueueRequest(() =>
+      deleteJson(API_BASE, `/seasons/${currentSeason.id}/members/${playerId}`)
+    );
     rosterWrites.delete(playerId);
     renderRosterLists();
     toast(`已將 ${member.name} 移回其他成員`, "good");
@@ -773,6 +777,6 @@ async function removeMember(playerId) {
     rosterWrites.delete(playerId);
     bumpLocalRevision();
     renderRosterLists(playerId);
-    toast("移除失敗：" + e.message);
+    toast(`移除失敗：${e.message}`);
   }
 }

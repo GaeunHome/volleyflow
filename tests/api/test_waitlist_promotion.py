@@ -124,7 +124,7 @@ def test_a_full_game_refuses_a_promotion_that_names_nobody_to_replace(
 ) -> None:
     # The capacity cap is a rule, not a suggestion: refuse clearly rather
     # than quietly overfill.
-    _, game_id, [carol] = _full_game_with_queue(client, ["Carol"])
+    _, _game_id, [carol] = _full_game_with_queue(client, ["Carol"])
 
     response = client.post(f"/waitlist/{carol['id']}/promote", json={})
 
@@ -133,7 +133,7 @@ def test_a_full_game_refuses_a_promotion_that_names_nobody_to_replace(
 
 
 def test_an_ordinary_member_cannot_reorder_the_queue(client: TestClient) -> None:
-    season, game_id, [carol] = _full_game_with_queue(client, ["Carol"])
+    season, _game_id, [carol] = _full_game_with_queue(client, ["Carol"])
     member = identify(client, "Bystander")
     join_club(client, season["club_id"], auth_headers(member["token"]))
 
@@ -149,7 +149,7 @@ def test_an_ordinary_member_cannot_reorder_the_queue(client: TestClient) -> None
 def test_replacing_a_drop_in_from_a_different_game_is_refused(
     client: TestClient,
 ) -> None:
-    season, game_id, [carol] = _full_game_with_queue(client, ["Carol"])
+    season, _game_id, [carol] = _full_game_with_queue(client, ["Carol"])
     other_game_id = season["games"][1]["id"]
     elsewhere = client.post(
         "/drop-ins", json={"player_name": "Frank", "game_id": other_game_id}
@@ -168,7 +168,7 @@ def test_replacing_somebody_already_cancelled_is_refused(client: TestClient) -> 
     # and the automatic rule immediately fills it with whoever is next.
     # That is the behaviour this endpoint exists to work around, and it
     # means the test needs somebody still queued behind them.
-    season, game_id, [carol, _dave, eve] = _full_game_with_queue(
+    season, game_id, [_carol, _dave, eve] = _full_game_with_queue(
         client, ["Carol", "Dave", "Eve"]
     )
     client.post("/absences", json={"player_name": "Alice", "game_id": game_id})

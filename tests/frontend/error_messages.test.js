@@ -165,14 +165,11 @@ test("postJson exposes both the translated and the raw message", async () => {
     status: 400,
     json: async () => ({ detail: "Already a member of this season" }),
   });
-  await assert.rejects(
-    postJson("http://api", "/clubs/1/join", {}),
-    (err) => {
-      assert.match(err.message, /已經是這裡的成員了/);
-      assert.equal(err.rawMessage, "Already a member of this season");
-      return true;
-    }
-  );
+  await assert.rejects(postJson("http://api", "/clubs/1/join", {}), (err) => {
+    assert.match(err.message, /已經是這裡的成員了/);
+    assert.equal(err.rawMessage, "Already a member of this season");
+    return true;
+  });
 });
 
 test("deleteJson exposes both the translated and the raw message", async () => {
@@ -182,14 +179,11 @@ test("deleteJson exposes both the translated and the raw message", async () => {
     status: 400,
     json: async () => ({ detail: "Season is already settled" }),
   });
-  await assert.rejects(
-    deleteJson("http://api", "/seasons/1/members/1"),
-    (err) => {
-      assert.match(err.message, /已結算/);
-      assert.equal(err.rawMessage, "Season is already settled");
-      return true;
-    }
-  );
+  await assert.rejects(deleteJson("http://api", "/seasons/1/members/1"), (err) => {
+    assert.match(err.message, /已結算/);
+    assert.equal(err.rawMessage, "Season is already settled");
+    return true;
+  });
 });
 
 test("somebody picked from the list who has left the club is named, in Chinese", () => {

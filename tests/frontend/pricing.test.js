@@ -85,7 +85,7 @@ test("impossible inputs give no answer instead of a wrong one", () => {
 // described. Getting a date wrong here puts a game on the wrong day for
 // the whole season.
 function generate(startValue, weekday, weeks) {
-  const first = new Date(startValue + "T00:00:00");
+  const first = new Date(`${startValue}T00:00:00`);
   while (first.getDay() !== weekday) first.setDate(first.getDate() + 1);
   const out = [];
   for (let i = 0; i < weeks; i++) {
@@ -97,21 +97,13 @@ function generate(startValue, weekday, weeks) {
 }
 
 test("generating dates starts on the chosen weekday", () => {
-  assert.deepEqual(generate("2026-07-07", 2, 3), [
-    "2026-07-07",
-    "2026-07-14",
-    "2026-07-21",
-  ]);
+  assert.deepEqual(generate("2026-07-07", 2, 3), ["2026-07-07", "2026-07-14", "2026-07-21"]);
   // Sunday start, Tuesday games: walks forward rather than back.
   assert.deepEqual(generate("2026-07-05", 2, 2), ["2026-07-07", "2026-07-14"]);
 });
 
 test("generating dates crosses month and year boundaries", () => {
-  assert.deepEqual(generate("2026-07-28", 2, 3), [
-    "2026-07-28",
-    "2026-08-04",
-    "2026-08-11",
-  ]);
+  assert.deepEqual(generate("2026-07-28", 2, 3), ["2026-07-28", "2026-08-04", "2026-08-11"]);
   assert.deepEqual(generate("2026-12-29", 2, 2), ["2026-12-29", "2027-01-05"]);
 });
 
@@ -119,7 +111,7 @@ test("every generated date really is that weekday", () => {
   const dates = generate("2026-07-07", 2, 13);
   assert.equal(dates.length, 13);
   assert.equal(dates[12], "2026-09-29");
-  const weekdays = new Set(dates.map((d) => new Date(d + "T00:00:00").getDay()));
+  const weekdays = new Set(dates.map((d) => new Date(`${d}T00:00:00`).getDay()));
   assert.deepEqual([...weekdays], [2]);
 });
 

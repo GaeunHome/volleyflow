@@ -191,9 +191,7 @@ function attendanceSentence(e, who, subject, withNight = true) {
     case "signed_up":
       return self ? `${who} 報名${tail}` : `${who} 幫 ${subject} 報名${tail}`;
     case "queued":
-      return self
-        ? `${who} 報名，進入候補${tail}`
-        : `${who} 幫 ${subject} 報名，進入候補${tail}`;
+      return self ? `${who} 報名，進入候補${tail}` : `${who} 幫 ${subject} 報名，進入候補${tail}`;
     case "drop_in_cancelled":
       return self ? `${who} 取消報名${tail}` : `${who} 取消 ${subject} 的報名${tail}`;
     case "waitlist_left":
@@ -308,8 +306,7 @@ function isEmptyClub(c) {
 function visibleClubs(clubs, query, showEmpty) {
   const q = (query || "").trim().toLowerCase();
   const matches = (c) =>
-    c.name.toLowerCase().includes(q) ||
-    c.organizers.some((name) => name.toLowerCase().includes(q));
+    c.name.toLowerCase().includes(q) || c.organizers.some((name) => name.toLowerCase().includes(q));
   const picked = q ? clubs.filter(matches) : clubs.filter((c) => showEmpty || !isEmptyClub(c));
   return [...picked].sort((a, b) => {
     const at = a.last_activity || "";

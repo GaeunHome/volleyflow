@@ -578,11 +578,11 @@ def get_season(
     ] = defaultdict(list)
     # outerjoin: brought_by_player_id is null for everyone who signed
     # themselves up.
-    Bringer = aliased(PlayerRow)
+    bringer = aliased(PlayerRow)
     for drop_in, player, bringer_name in (
-        db.query(DropInRow, PlayerRow, Bringer.name)
+        db.query(DropInRow, PlayerRow, bringer.name)
         .join(PlayerRow, DropInRow.player_id == PlayerRow.id)
-        .outerjoin(Bringer, Bringer.id == DropInRow.brought_by_player_id)
+        .outerjoin(bringer, bringer.id == DropInRow.brought_by_player_id)
         .filter(DropInRow.game_id.in_(game_ids), DropInRow.playing())
         .order_by(DropInRow.signed_up_at)
         .all()
@@ -603,9 +603,9 @@ def get_season(
     waitlist_by_game: dict[int, list[DropInSummary]] = defaultdict(list)
     # outerjoin for the same reason as the drop-ins above.
     for entry, player, queuer_name in (
-        db.query(DropInRow, PlayerRow, Bringer.name)
+        db.query(DropInRow, PlayerRow, bringer.name)
         .join(PlayerRow, DropInRow.player_id == PlayerRow.id)
-        .outerjoin(Bringer, Bringer.id == DropInRow.brought_by_player_id)
+        .outerjoin(bringer, bringer.id == DropInRow.brought_by_player_id)
         .filter(DropInRow.game_id.in_(game_ids), DropInRow.queued())
         .order_by(DropInRow.queued_at, DropInRow.id)
         .all()

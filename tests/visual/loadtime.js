@@ -144,7 +144,9 @@ async function timeTo(context, clubId, page_, spec) {
   const ms = (v) => (v === null ? "沒出現" : `${v}ms`);
   console.log("");
   for (const r of rows) {
-    console.log(`  ${r.what.padEnd(28)} 冷 ${ms(r.cold).padStart(8)}   熱 ${ms(r.warm).padStart(8)}`);
+    console.log(
+      `  ${r.what.padEnd(28)} 冷 ${ms(r.cold).padStart(8)}   熱 ${ms(r.warm).padStart(8)}`
+    );
   }
   console.log("");
 
@@ -152,8 +154,12 @@ async function timeTo(context, clubId, page_, spec) {
     report(r.what, [
       ...(r.cold === null ? ["冷開完全沒有內容出現"] : []),
       ...(r.warm === null ? ["熱開完全沒有內容出現"] : []),
-      ...(r.cold !== null && r.cold > COLD_BUDGET ? [`冷開 ${r.cold}ms，超過 ${COLD_BUDGET}ms`] : []),
-      ...(r.warm !== null && r.warm > WARM_BUDGET ? [`熱開 ${r.warm}ms，超過 ${WARM_BUDGET}ms`] : []),
+      ...(r.cold !== null && r.cold > COLD_BUDGET
+        ? [`冷開 ${r.cold}ms，超過 ${COLD_BUDGET}ms`]
+        : []),
+      ...(r.warm !== null && r.warm > WARM_BUDGET
+        ? [`熱開 ${r.warm}ms，超過 ${WARM_BUDGET}ms`]
+        : []),
     ]);
   }
 

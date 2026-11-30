@@ -39,9 +39,18 @@ function makeStore() {
 function makeClassList() {
   const classes = new Set();
   return {
-    add: (...names) => names.forEach((n) => classes.add(n)),
-    remove: (...names) => names.forEach((n) => classes.delete(n)),
-    toggle: (n, on) => (on === undefined ? !classes.delete(n) && classes.add(n) : on ? classes.add(n) : classes.delete(n)),
+    add: (...names) => {
+      for (const n of names) classes.add(n);
+    },
+    remove: (...names) => {
+      for (const n of names) classes.delete(n);
+    },
+    toggle: (n, on) =>
+      on === undefined
+        ? !classes.delete(n) && classes.add(n)
+        : on
+          ? classes.add(n)
+          : classes.delete(n),
     contains: (n) => classes.has(n),
   };
 }
@@ -120,7 +129,6 @@ function installGlobals() {
     createElement: (tag) => (tag === "select" ? makeSelect() : makeElement()),
     addEventListener() {},
     body: { appendChild() {} },
-    querySelectorAll: () => [],
   };
   globalThis.location = { search: "", pathname: "/member.html", hash: "", href: "" };
   // Records rather than ignores, so a test can see what a page did to
@@ -167,17 +175,23 @@ function load(page, options = {}) {
   if (options.search) globalThis.location.search = options.search;
 
   // Top-level functions only: nested helpers are indented and out of scope.
-  const declared = (src) => [
-    ...src.matchAll(/^(?:async\s+)?function\s+([A-Za-z_$][\w$]*)/gm),
-  ].map((m) => m[1]);
+  const declared = (src) =>
+    [...src.matchAll(/^(?:async\s+)?function\s+([A-Za-z_$][\w$]*)/gm)].map((m) => m[1]);
 
   const files = scriptsOf(page || "member.html").filter((f) => f.startsWith("js/common/"));
   if (page) files.push(`js/pages/${page.replace(/\.html$/, ".js")}`);
   const source = files.map(sourceOf).join("\n");
-  const factory = new Function(
-    `${source}\nreturn { ${declared(source).join(", ")} };`
-  );
+  const factory = new Function(`${source}\nreturn { ${declared(source).join(", ")} };`);
   return { ...factory(), ...knobs };
 }
 
-module.exports = { load, pageScript, scriptsOf, sourceOf, installGlobals, makeElement, makeSelect, makeStore };
+module.exports = {
+  load,
+  pageScript,
+  scriptsOf,
+  sourceOf,
+  installGlobals,
+  makeElement,
+  makeSelect,
+  makeStore,
+};

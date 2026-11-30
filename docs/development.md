@@ -125,9 +125,15 @@ uv run ruff check .
 uv run ruff format --check .
 uv run mypy src scripts
 uv run lint-imports
+npx @biomejs/biome@2.6.7 ci .
 uv run pytest
 node --test tests/frontend/*.test.js
 ```
+
+Ruff (Python) and Biome (JavaScript and CSS) both format as well as lint:
+`uv run ruff format .` and `npx @biomejs/biome@2.6.7 format --write .`
+fix what the checks above complain about. Their rule choices, and the
+reasons for each rule left off, are in `pyproject.toml` and `biome.jsonc`.
 
 `uv run pytest -m postgres` runs the tests that need a real Postgres.
 The browser checks under `tests/visual/` need both local servers and

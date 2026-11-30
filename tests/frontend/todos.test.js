@@ -7,7 +7,13 @@ const { load } = require("./harness.js");
 
 const { buildTodos } = load();
 
-function season(games, members = [{ id: 1, name: "周安" }, { id: 2, name: "林書妤" }]) {
+function season(
+  games,
+  members = [
+    { id: 1, name: "周安" },
+    { id: 2, name: "林書妤" },
+  ]
+) {
   return { id: 1, capacity: 18, minimum_roster: 1, members, games };
 }
 
@@ -129,7 +135,9 @@ test("not being able to ask LINE is not a 待辦 either", () => {
 });
 
 test("a game already played is nobody's 待辦", () => {
-  const past = season([game({ date: "2020-01-07", absences: [{ id: 1, player_name: "林書妤", filled_by: null }] })]);
+  const past = season([
+    game({ date: "2020-01-07", absences: [{ id: 1, player_name: "林書妤", filled_by: null }] }),
+  ]);
   past.minimum_roster = 12;
 
   assert.deepEqual(buildTodos(past, [], []), []);

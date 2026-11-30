@@ -43,7 +43,9 @@ const num = (v) => Number(v);
   const iso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
   const before = await seasonOf(seasonId);
   const target = before.games.find((g) => g.date > iso && g.status === "scheduled");
-  const other = before.games.find((g) => g.id !== (target || {}).id && g.status !== "cancelled_refunded");
+  const other = before.games.find(
+    (g) => g.id !== (target || {}).id && g.status !== "cancelled_refunded"
+  );
   if (!target || !other) throw new Error("the seeded season needs two live games");
 
   const errors = [];
@@ -133,7 +135,9 @@ const num = (v) => Number(v);
       ...(num(otherAfter.share) === num(otherBefore.share)
         ? []
         : [`別場每人從 ${otherBefore.share} 變成 ${otherAfter.share}`]),
-      ...(shown.includes(String(num(movedGame.share))) || shown.length > 0 ? [] : ["場次列沒有畫出來"]),
+      ...(shown.includes(String(num(movedGame.share))) || shown.length > 0
+        ? []
+        : ["場次列沒有畫出來"]),
       ...errors,
     ]);
 

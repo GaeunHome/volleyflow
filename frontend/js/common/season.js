@@ -34,9 +34,7 @@ function buildTodos(season, requests, balances, lineReachable) {
   // club-wide balance, which includes seasons booked ahead. season_total
   // is the fallback for an older cached answer.
   const owing = new Set(
-    balances
-      .filter((b) => Number(b.through_season ?? b.season_total) < 0)
-      .map((b) => b.player_id)
+    balances.filter((b) => Number(b.through_season ?? b.season_total) < 0).map((b) => b.player_id)
   );
   const upcoming = season.games.filter(
     (g) => g.status === "scheduled" && !describeDate(g.date).isPast
@@ -246,8 +244,7 @@ function ledgerUpTo(ledger, season) {
  */
 function summaryRows(ledger, season, name) {
   const here = (e) => !!season && e.season_id === season.id;
-  const sum = (pred) =>
-    ledger.entries.filter(pred).reduce((t, e) => t + Number(e.amount), 0);
+  const sum = (pred) => ledger.entries.filter(pred).reduce((t, e) => t + Number(e.amount), 0);
 
   const rows = [];
   let accounted = 0;
@@ -258,9 +255,7 @@ function summaryRows(ledger, season, name) {
   };
 
   if (season) {
-    const absences = season.games.filter((g) =>
-      g.absences.some((a) => a.player_name === name)
-    );
+    const absences = season.games.filter((g) => g.absences.some((a) => a.player_name === name));
     const covered = absences.filter((g) =>
       g.absences.some((a) => a.player_name === name && a.covered_by)
     );
@@ -268,13 +263,26 @@ function summaryRows(ledger, season, name) {
       g.confirmed_drop_ins.some((d) => d.player_name === name)
     );
 
-    add("本季季費", `${season.games.length} 場`,
-      sum((e) => here(e) && e.entry_type === "season_fee_charged"));
-    add("請假退費", `請假 ${absences.length} 次・${covered.length} 次有人代打`,
-      sum((e) => here(e) && e.entry_type === "absence_refund"));
-    add("臨打費", `${dropIns.length} 場`,
-      sum((e) => here(e) && e.entry_type === "drop_in_fee_charged"));
-    add("已收付款", null, sum((e) => here(e) && e.entry_type === "payment"));
+    add(
+      "本季季費",
+      `${season.games.length} 場`,
+      sum((e) => here(e) && e.entry_type === "season_fee_charged")
+    );
+    add(
+      "請假退費",
+      `請假 ${absences.length} 次・${covered.length} 次有人代打`,
+      sum((e) => here(e) && e.entry_type === "absence_refund")
+    );
+    add(
+      "臨打費",
+      `${dropIns.length} 場`,
+      sum((e) => here(e) && e.entry_type === "drop_in_fee_charged")
+    );
+    add(
+      "已收付款",
+      null,
+      sum((e) => here(e) && e.entry_type === "payment")
+    );
   }
   // What earlier seasons left; later seasons are left out (see
   // ledgerUpTo).
@@ -301,7 +309,12 @@ const calendarViews = new WeakMap();
  * words); `opts.selectedId` draws the ring.
  */
 function renderMonthCalendar(container, games, onPick, opts) {
-  const { stateOf = () => "", selectedId = null, awayLabel = "你請假", viewKey = null } = opts || {};
+  const {
+    stateOf = () => "",
+    selectedId = null,
+    awayLabel = "你請假",
+    viewKey = null,
+  } = opts || {};
   const gamesByDate = {};
   for (const g of games) gamesByDate[g.date] = g;
 
@@ -314,7 +327,7 @@ function renderMonthCalendar(container, games, onPick, opts) {
       games.find((g) => String(g.id) === String(selectedId)) ||
       games.find((g) => !describeDate(g.date).isPast) ||
       games[games.length - 1];
-    viewDate = anchor ? new Date(anchor.date + "T00:00:00") : new Date();
+    viewDate = anchor ? new Date(`${anchor.date}T00:00:00`) : new Date();
     viewDate.setDate(1);
   }
   const remember = () =>

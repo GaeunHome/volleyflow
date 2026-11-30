@@ -173,7 +173,10 @@ test("a non-member isn't blocked by this rule — the invite screen has them", (
 test("a page whose markup is older than its script reloads itself", () => {
   const { assertFreshBuild } = load();
   const replaced = [];
-  globalThis.location = { href: "https://x/organizer-settings.html", replace: (u) => replaced.push(u) };
+  globalThis.location = {
+    href: "https://x/organizer-settings.html",
+    replace: (u) => replaced.push(u),
+  };
   globalThis.document.querySelector = (sel) =>
     sel.includes("meta")
       ? { getAttribute: () => "aaaaaaaa" }
@@ -367,7 +370,10 @@ test("a control that is waiting is disabled and marked busy", () => {
   btn.setAttribute = (k, v) => (attrs[k] = v);
   btn.removeAttribute = (k) => delete attrs[k];
   let fire;
-  globalThis.setTimeout = (fn) => ((fire = fn), 1);
+  globalThis.setTimeout = (fn) => {
+    fire = fn;
+    return 1;
+  };
   globalThis.clearTimeout = () => {};
 
   const done = markBusy(btn);

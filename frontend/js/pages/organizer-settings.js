@@ -16,7 +16,9 @@ let clubChosen = false;
 
 function showSetTab(tab) {
   setTab = tab;
-  try { sessionStorage.setItem("vf_set_tab", tab); } catch {}
+  try {
+    sessionStorage.setItem("vf_set_tab", tab);
+  } catch {}
   for (const b of document.querySelectorAll("[data-set-tab]")) {
     const on = b.dataset.setTab === tab;
     b.classList.toggle("active", on);
@@ -41,13 +43,18 @@ document.addEventListener("click", (e) => {
   fold.setAttribute("aria-expanded", String(!body.hidden));
 });
 
-function openSheet(id) { document.getElementById(id).hidden = false; }
-function closeSheet(id) { document.getElementById(id).hidden = true; }
+function openSheet(id) {
+  document.getElementById(id).hidden = false;
+}
+function closeSheet(id) {
+  document.getElementById(id).hidden = true;
+}
 
 const LIST_GO =
   '<span class="lrow-go" aria-hidden="true"><svg viewBox="0 0 16 16" width="16" height="16"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>';
 const FACT_ICONS = {
-  people: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c.6-3.3 3-5 6-5s5.4 1.7 6 5"/><circle cx="17" cy="9" r="2.4"/><path d="M16.5 14.2c2.3.2 3.9 1.8 4.5 4.8"/>',
+  people:
+    '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c.6-3.3 3-5 6-5s5.4 1.7 6 5"/><circle cx="17" cy="9" r="2.4"/><path d="M16.5 14.2c2.3.2 3.9 1.8 4.5 4.8"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   pin: '<path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
   lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
@@ -69,20 +76,25 @@ function todayKey() {
  */
 function dayGridHtml(items, o = {}) {
   if (!items.length) return '<p class="st-note" style="margin:0">尚無場次，請先產生場次。</p>';
-  const legend = o.legend === false
-    ? ""
-    : `<div class="day-legend"><span><i class="on"></i>${o.onLabel || "預定冷氣"}</span><span><i></i>一般場次</span>${
-        o.lockPast && items.some((it) => it.past) ? '<span><i class="past"></i>已結束</span>' : ""
-      }</div>`;
+  const legend =
+    o.legend === false
+      ? ""
+      : `<div class="day-legend"><span><i class="on"></i>${o.onLabel || "預定冷氣"}</span><span><i></i>一般場次</span>${
+          o.lockPast && items.some((it) => it.past) ? '<span><i class="past"></i>已結束</span>' : ""
+        }</div>`;
   const cells = items.map((it) => {
-    const d = new Date(it.iso + "T00:00:00");
+    const d = new Date(`${it.iso}T00:00:00`);
     const locked = (o.lockPast && it.past) || it.off;
-    const cls = "day-cell" + (it.on && !it.off ? " on" : "") + (o.lockPast && it.past ? " done" : "") +
-      (it.off ? " off" : "") + (o.removing ? " removing" : "");
+    const cls =
+      "day-cell" +
+      (it.on && !it.off ? " on" : "") +
+      (o.lockPast && it.past ? " done" : "") +
+      (it.off ? " off" : "") +
+      (o.removing ? " removing" : "");
     const act = o.attr && !locked ? ` ${o.attr}="${it.iso}"` : "";
     return `<button type="button" class="${cls}"${act}${act ? "" : " disabled"} aria-pressed="${!!it.on}" aria-label="${d.getMonth() + 1}/${d.getDate()}${it.on ? " 冷氣" : ""}"><b>${d.getDate()}</b><small>${d.getMonth() + 1}月</small>${o.removing ? '<span class="del" aria-hidden="true">✕</span>' : ""}</button>`;
   });
-  return legend + `<div class="day-grid">${cells.join("")}</div>`;
+  return `${legend}<div class="day-grid">${cells.join("")}</div>`;
 }
 
 let currentSeasonId = null;
@@ -119,19 +131,19 @@ identityReady.then((identified) => {
     document.getElementById("season-picker"),
     "vf_org_season",
     (id) => {
-    stopLoadingEscalation();
-    if (!id) document.getElementById("page-state").innerHTML = "";
-    const hasClub = !!currentClubId();
-    document.getElementById("no-club-note").hidden = hasClub;
-    // The tabs need a club; 本季 and 場次 also need a season and stay inside
-    // #settings-form, which loadSettings reveals.
-    document.getElementById("set-tabs").hidden = !hasClub;
-    clubChosen = hasClub;
-    showSetTab(setTab);
-    if (hasClub) fillClubName();
-    setWizardOpen((hasClub && !id) || creatingNextSeason);
-    // Revealed by loadSettings once the season arrives, not as an empty
-    // form. No picker when creating the first season is the only option.
+      stopLoadingEscalation();
+      if (!id) document.getElementById("page-state").innerHTML = "";
+      const hasClub = !!currentClubId();
+      document.getElementById("no-club-note").hidden = hasClub;
+      // The tabs need a club; 本季 and 場次 also need a season and stay inside
+      // #settings-form, which loadSettings reveals.
+      document.getElementById("set-tabs").hidden = !hasClub;
+      clubChosen = hasClub;
+      showSetTab(setTab);
+      if (hasClub) fillClubName();
+      setWizardOpen((hasClub && !id) || creatingNextSeason);
+      // Revealed by loadSettings once the season arrives, not as an empty
+      // form. No picker when creating the first season is the only option.
       document.getElementById("season-picker-field").hidden = !id;
       document.getElementById("season-picker").hidden = !id;
       if (id) loadSettings(id);
@@ -178,8 +190,8 @@ function fillTimeSelects(prefix) {
     const v = String(m).padStart(2, "0");
     minutes.push(`<option value="${v}">${v}</option>`);
   }
-  document.getElementById(prefix + "-h").innerHTML = hours.join("");
-  document.getElementById(prefix + "-m").innerHTML = minutes.join("");
+  document.getElementById(`${prefix}-h`).innerHTML = hours.join("");
+  document.getElementById(`${prefix}-m`).innerHTML = minutes.join("");
 }
 
 // g-start / g-end belong to one game's edit sheet.
@@ -189,17 +201,17 @@ for (const prefix of ["c-start", "c-end", "f-start", "f-end", "g-start", "g-end"
 
 /** "18:30" out of the two selects, or null while no hour is chosen. */
 function readTimeValue(prefix) {
-  const hour = document.getElementById(prefix + "-h").value;
+  const hour = document.getElementById(`${prefix}-h`).value;
   if (!hour) return null;
-  return `${hour}:${document.getElementById(prefix + "-m").value || "00"}`;
+  return `${hour}:${document.getElementById(`${prefix}-m`).value || "00"}`;
 }
 
 function writeTimeValue(prefix, value) {
   const [hour, minute] = (value || "").slice(0, 5).split(":");
-  document.getElementById(prefix + "-h").value = hour || "";
+  document.getElementById(`${prefix}-h`).value = hour || "";
   // A minute off the five-minute grid selects the nearest option rather
   // than becoming :00.
-  const select = document.getElementById(prefix + "-m");
+  const select = document.getElementById(`${prefix}-m`);
   const wanted = minute || "00";
   select.value = [...select.options].some((o) => o.value === wanted)
     ? wanted
@@ -259,7 +271,7 @@ function startNextSeason() {
   creatingNextSeason = true;
   const dates = s.games.map((g) => g.date).sort();
   if (dates.length) {
-    const next = new Date(dates[dates.length - 1] + "T00:00:00");
+    const next = new Date(`${dates[dates.length - 1]}T00:00:00`);
     set("g-weekday", String(next.getDay()));
     next.setDate(next.getDate() + 1);
     set("g-start", dateKey(next));
@@ -294,7 +306,7 @@ function generateDates() {
     return;
   }
   // First matching weekday on or after the start, then a week at a time.
-  const first = new Date(startValue + "T00:00:00");
+  const first = new Date(`${startValue}T00:00:00`);
   while (first.getDay() !== weekday) first.setDate(first.getDate() + 1);
 
   const dates = [];
@@ -321,7 +333,7 @@ function toggleAcDate(iso) {
 
 function setAllAc(on) {
   wizardAcDates.clear();
-  if (on) wizardDates.forEach((d) => wizardAcDates.add(d));
+  if (on) for (const d of wizardDates) wizardAcDates.add(d);
   renderWizard();
 }
 
@@ -339,7 +351,10 @@ function toggleRemoving() {
 }
 document.getElementById("date-grid").addEventListener("click", (e) => {
   const ac = e.target.closest("[data-wz-ac]");
-  if (ac) { toggleAcDate(ac.dataset.wzAc); return; }
+  if (ac) {
+    toggleAcDate(ac.dataset.wzAc);
+    return;
+  }
   const del = e.target.closest("[data-wz-del]");
   if (del) removeDate(del.dataset.wzDel);
 });
@@ -407,7 +422,10 @@ function closeRosterSheet() {
 }
 
 function selectedNames() {
-  return clubRoster.filter((m) => pickedIds.has(m.id)).map((m) => m.name).concat(extraNames);
+  return clubRoster
+    .filter((m) => pickedIds.has(m.id))
+    .map((m) => m.name)
+    .concat(extraNames);
 }
 
 function renderWizard() {
@@ -502,14 +520,18 @@ function renderWizard() {
     if (leftOut.length) {
       document.getElementById("roster-alert-text").textContent =
         `${leftOut.length} 位有餘額但不在本季名單：` +
-        leftOut.slice(0, 2).map((m) => m.name).join("、") +
+        leftOut
+          .slice(0, 2)
+          .map((m) => m.name)
+          .join("、") +
         (leftOut.length > 2 ? " 等" : "");
     }
   }
 
   document.getElementById("extra-names").innerHTML = extraNames
     .map(
-      (n) => `<span class="chip">${escapeHtml(n)}<button type="button" aria-label="移除" onclick="removeExtraName('${n.replace(/'/g, "\\'")}')">✕</button></span>`
+      (n) =>
+        `<span class="chip">${escapeHtml(n)}<button type="button" aria-label="移除" onclick="removeExtraName('${n.replace(/'/g, "\\'")}')">✕</button></span>`
     )
     .join("");
 
@@ -535,9 +557,11 @@ function renderWizard() {
       <span class="balance-value">$${seasonFee}</span>
     </div>
     <p class="hint" style="margin-top:0">
-      ${cooledCount
-        ? `場地費總額已包含冷氣：一般場次每人 $${prices.plain}，冷氣場次 ${cooledCount} 場每人 $${prices.cooled}，整季每人 $${seasonFee}。`
-        : `$${cost} ÷ ${wizardDates.length} 場 ÷ 人數上限 ${capacity} 人 = 每人每場 $${share}，整季每人 $${seasonFee}。`}
+      ${
+        cooledCount
+          ? `場地費總額已包含冷氣：一般場次每人 $${prices.plain}，冷氣場次 ${cooledCount} 場每人 $${prices.cooled}，整季每人 $${seasonFee}。`
+          : `$${cost} ÷ ${wizardDates.length} 場 ÷ 人數上限 ${capacity} 人 = 每人每場 $${share}，整季每人 $${seasonFee}。`
+      }
       ${acSurcharge > 0 ? "開季後仍可修改預定冷氣場次。" : ""}
       ${memberCount ? `建立後將記入 ${memberCount} 位成員的帳，可於「帳務 › 季費」收款。` : "尚未選擇成員，可於開季後新增；新增成員不影響其他人的金額。"}
     </p>
@@ -598,11 +622,15 @@ function renderConfirm() {
     const before = last.members.map((m) => m.name);
     const added = picked.filter((n) => !before.includes(n));
     const gone = before.filter((n) => !picked.includes(n));
-    const note = added.length || gone.length
-      ? [added.length ? `新增 ${added.join("、")}` : "", gone.length ? `少了 ${gone.join("、")}` : ""]
-          .filter(Boolean)
-          .join("；")
-      : "與上一季相同";
+    const note =
+      added.length || gone.length
+        ? [
+            added.length ? `新增 ${added.join("、")}` : "",
+            gone.length ? `少了 ${gone.join("、")}` : "",
+          ]
+            .filter(Boolean)
+            .join("；")
+        : "與上一季相同";
     row("固定成員", `${picked.length} 人`, escapeHtml(note));
   } else {
     row("固定成員", `${picked.length} 人`, escapeHtml(picked.slice(0, 4).join("、")));
@@ -661,7 +689,7 @@ async function createSeason() {
     toast("已建立本季，請接著收取季費");
     location.href = "organizer-ledger.html";
   } catch (e) {
-    toast("建立失敗：" + e.message);
+    toast(`建立失敗：${e.message}`);
   }
 }
 
@@ -692,7 +720,7 @@ async function loadSettings(seasonId) {
   } catch (e) {
     if (!settingsLoad.current(ticket)) return;
     document.getElementById("page-state").innerHTML = "";
-    errorEl.textContent = "連不上伺服器：" + e.message;
+    errorEl.textContent = `連不上伺服器：${e.message}`;
   }
 }
 
@@ -707,16 +735,19 @@ function renderSeasonTab(season) {
 
   const dates = season.games.map((g) => g.date).sort();
   document.getElementById("season-title").textContent = seasonSpanLabel(dates);
-  const weekdays = new Set(dates.map((d) => new Date(d + "T00:00:00").getDay()));
+  const weekdays = new Set(dates.map((d) => new Date(`${d}T00:00:00`).getDay()));
   const weekly = weekdays.size === 1 && dates.length ? `每${describeDate(dates[0]).weekday}・` : "";
   const cancelled = season.games.filter((g) => g.status !== "scheduled").length;
   document.getElementById("season-meta").textContent =
-    `${weekly}共 ${dates.length} 場次` + (cancelled ? `，其中 ${cancelled} 場已取消` : "");
+    `${weekly}共 ${dates.length} 場次${cancelled ? `，其中 ${cancelled} 場已取消` : ""}`;
 
   // A night's price with nothing else moving it.
   const typical = (cooled) =>
     season.games.find(
-      (g) => g.status === "scheduled" && !!g.air_conditioned === cooled && Number(g.venue_cost_delta || 0) === 0
+      (g) =>
+        g.status === "scheduled" &&
+        !!g.air_conditioned === cooled &&
+        Number(g.venue_cost_delta || 0) === 0
     );
   const plainGame = typical(false);
   const cooledGame = typical(true);
@@ -728,7 +759,11 @@ function renderSeasonTab(season) {
     }</div></div>`;
   document.getElementById("price-tiles").innerHTML = pricesAc
     ? tile("一般場次", plain, false) +
-      tile("冷氣場次", cooledGame ? Number(cooledGame.share) : plain + acExtraEach(season, null), true)
+      tile(
+        "冷氣場次",
+        cooledGame ? Number(cooledGame.share) : plain + acExtraEach(season, null),
+        true
+      )
     : tile("每人每場", plain, false);
   const fee = season.games
     .filter((g) => g.status !== "cancelled_refunded")
@@ -756,7 +791,7 @@ function renderSeasonTab(season) {
   const last = dates[dates.length - 1];
   let sub = "已開放";
   if (last) {
-    const opens = new Date(last + "T00:00:00");
+    const opens = new Date(`${last}T00:00:00`);
     opens.setDate(opens.getDate() - 21);
     if (opens > new Date()) sub = `${opens.getMonth() + 1}/${opens.getDate()} 開放`;
   }
@@ -766,12 +801,15 @@ function renderSeasonTab(season) {
 /** "2026 年 9–12 月", or across a new year "2025 年 12 月–2026 年 2 月". */
 function seasonSpanLabel(dates) {
   if (!dates.length) return "尚無場次";
-  const a = new Date(dates[0] + "T00:00:00");
-  const b = new Date(dates[dates.length - 1] + "T00:00:00");
+  const a = new Date(`${dates[0]}T00:00:00`);
+  const b = new Date(`${dates[dates.length - 1]}T00:00:00`);
   if (a.getFullYear() !== b.getFullYear()) {
     return `${a.getFullYear()} 年 ${a.getMonth() + 1} 月–${b.getFullYear()} 年 ${b.getMonth() + 1} 月`;
   }
-  const months = a.getMonth() === b.getMonth() ? `${a.getMonth() + 1}` : `${a.getMonth() + 1}–${b.getMonth() + 1}`;
+  const months =
+    a.getMonth() === b.getMonth()
+      ? `${a.getMonth() + 1}`
+      : `${a.getMonth() + 1}–${b.getMonth() + 1}`;
   return `${a.getFullYear()} 年 ${months} 月`;
 }
 
@@ -869,7 +907,8 @@ function drawForecast() {
     })
     .catch((e) => {
       if (!forecastLoad.current(ticket)) return;
-      preview.innerHTML = countRow +
+      preview.innerHTML =
+        countRow +
         `<div class="st-fact"><span class="st-fk">每人費用</span><span class="st-fv">${escapeHtml(e.message)}</span></div>`;
     });
 }
@@ -895,7 +934,10 @@ function forecastFigures(season, result) {
     return game && game.status === "scheduled" && Number(game.venue_cost_delta || 0) === 0;
   });
   const pick = (cooled, when) => {
-    const g = ordinary.find((x) => (when === "before" ? !!byDate.get(x.date).air_conditioned : x.air_conditioned) === cooled);
+    const g = ordinary.find(
+      (x) =>
+        (when === "before" ? !!byDate.get(x.date).air_conditioned : x.air_conditioned) === cooled
+    );
     return g ? Number(when === "before" ? g.share_before : g.share_after) : null;
   };
   const change = (a, b) =>
@@ -909,11 +951,17 @@ function forecastFigures(season, result) {
   const fee = (n) => `$${Number(n).toLocaleString("en-US")}`;
   const feeBefore = Number(result.season_fee_before);
   const feeAfter = Number(result.season_fee_after);
-  const row = (k, v) => `<div class="st-fact"><span class="st-fk">${k}</span><span class="st-fv">${v}</span></div>`;
+  const row = (k, v) =>
+    `<div class="st-fact"><span class="st-fk">${k}</span><span class="st-fv">${v}</span></div>`;
   return (
     row("一般場次每人", change(pick(false, "before"), pick(false, "after"))) +
     row("冷氣場次每人", change(pick(true, "before"), pick(true, "after"))) +
-    row("每人季費", feeBefore === feeAfter ? fee(feeAfter) : `<span class="was">${fee(feeBefore)}</span> → ${fee(feeAfter)}`)
+    row(
+      "每人季費",
+      feeBefore === feeAfter
+        ? fee(feeAfter)
+        : `<span class="was">${fee(feeBefore)}</span> → ${fee(feeAfter)}`
+    )
   );
 }
 
@@ -930,7 +978,7 @@ async function saveAcDates() {
     // Re-read: every game's share and the season fee moved.
     await loadSettings(acSeason.id);
   } catch (e) {
-    toast("更新失敗：" + e.message);
+    toast(`更新失敗：${e.message}`);
   }
 }
 
@@ -939,17 +987,20 @@ async function saveAcDates() {
  */
 function gameRowHtml(g, pricesAc) {
   const info = describeDate(g.date);
-  const d = new Date(g.date + "T00:00:00");
+  const d = new Date(`${g.date}T00:00:00`);
   const notes = [];
   const status = gameStatusLabel(g.status);
   if (status) notes.push(`<small class="off">${status}</small>`);
   const delta = Number(g.venue_cost_delta || 0);
   if (delta) notes.push(`<small>場地差額 ${delta > 0 ? "+" : "−"}$${Math.abs(delta)}</small>`);
-  const own = [g.start_time ? g.start_time.slice(0, 5) : "", g.location || ""].filter(Boolean).join("・");
+  const own = [g.start_time ? g.start_time.slice(0, 5) : "", g.location || ""]
+    .filter(Boolean)
+    .join("・");
   if (own) notes.push(`<small class="own">${escapeHtml(own)}</small>`);
-  const ac = pricesAc && g.air_conditioned && g.status === "scheduled"
-    ? `<span class="ac-tag">${snowIcon(13)}冷氣</span>`
-    : "";
+  const ac =
+    pricesAc && g.air_conditioned && g.status === "scheduled"
+      ? `<span class="ac-tag">${snowIcon(13)}冷氣</span>`
+      : "";
   const price = g.status === "cancelled_refunded" ? "—" : `$${g.share}`;
   return `<button type="button" class="lrow" onclick="openGameSheet(${g.id})"><span class="st-gdate"><b>${d.getMonth() + 1}/${d.getDate()}<span>${info.weekday}</span></b>${notes.join("")}</span>${ac}<span class="st-price-cell">${price}</span>${LIST_GO}</button>`;
 }
@@ -1008,14 +1059,22 @@ function openGameSheet(gameId) {
     rows.push(
       infoRow(
         "冷氣",
-        past ? (game.air_conditioned ? "開啟" : "未開啟") : game.air_conditioned ? "預定開啟" : "預定不開啟",
+        past
+          ? game.air_conditioned
+            ? "開啟"
+            : "未開啟"
+          : game.air_conditioned
+            ? "預定開啟"
+            : "預定不開啟",
         forecastable
           ? '<button type="button" class="st-edit" onclick="closeDateSheet(); openForecastSheet()">修改預定</button>'
           : ""
       )
     );
   }
-  rows.push(infoRow("每人費用", game.status === "cancelled_refunded" ? "不計費" : `$${game.share}`));
+  rows.push(
+    infoRow("每人費用", game.status === "cancelled_refunded" ? "不計費" : `$${game.share}`)
+  );
   const status = gameStatusLabel(game.status);
   if (status) rows.push(infoRow("狀態", status));
   document.getElementById("game-sheet-info").innerHTML = rows.join("");
@@ -1123,7 +1182,8 @@ function openCancelSheet(gameId) {
   if (!game) return;
   cancelGameId = gameId;
   cancelRefunded = true;
-  document.getElementById("cancel-game-title").textContent = `取消 ${describeDate(game.date).label} 場次`;
+  document.getElementById("cancel-game-title").textContent =
+    `取消 ${describeDate(game.date).label} 場次`;
   document.getElementById("cancel-current-share").textContent = `$${game.share}`;
   document.querySelectorAll("#cancel-game-backdrop .choice-card").forEach((card) => {
     card.classList.toggle("on", card.dataset.refunded === "true");
@@ -1136,7 +1196,9 @@ function closeCancelSheet() {
 document.querySelectorAll("#cancel-game-backdrop .choice-card").forEach((card) => {
   card.addEventListener("click", () => {
     cancelRefunded = card.dataset.refunded === "true";
-    document.querySelectorAll("#cancel-game-backdrop .choice-card").forEach((c) => c.classList.toggle("on", c === card));
+    document.querySelectorAll("#cancel-game-backdrop .choice-card").forEach((c) => {
+      c.classList.toggle("on", c === card);
+    });
   });
 });
 
@@ -1147,16 +1209,18 @@ async function confirmCancelGame() {
     toast("已取消本場次", "good");
     loadSettings(currentSeasonId);
   } catch (e) {
-    toast("取消失敗：" + e.message);
+    toast(`取消失敗：${e.message}`);
   }
 }
 
 async function deleteSeason() {
   if (!currentSeason) return;
   const label = `${currentSeason.games.length} 場、${currentSeason.members.length} 位成員`;
-  if (!confirm(`確定要刪除本季嗎？
+  if (
+    !confirm(`確定要刪除本季嗎？
 
-${label} 及已記入每人帳上的季費將一併刪除，無法復原。`)) {
+${label} 及已記入每人帳上的季費將一併刪除，無法復原。`)
+  ) {
     return;
   }
   try {
@@ -1165,7 +1229,7 @@ ${label} 及已記入每人帳上的季費將一併刪除，無法復原。`)) {
     toast("已刪除本季");
     location.reload();
   } catch (e) {
-    toast("刪除失敗：" + e.message);
+    toast(`刪除失敗：${e.message}`);
   }
 }
 
@@ -1229,7 +1293,7 @@ async function renameClub(btn) {
     closeSheet("club-backdrop");
     toast("已更新球隊名稱", "good");
   } catch (e) {
-    toast("改名失敗：" + e.message);
+    toast(`改名失敗：${e.message}`);
   } finally {
     done();
   }
@@ -1250,7 +1314,7 @@ async function deleteClub() {
     toast("已刪除這個球隊");
     location.href = "member.html";
   } catch (e) {
-    toast("刪除失敗：" + e.message);
+    toast(`刪除失敗：${e.message}`);
   }
 }
 
@@ -1301,7 +1365,7 @@ async function saveCost() {
     toast("已更新費用", "good");
     loadSettings(currentSeasonId);
   } catch (e) {
-    toast("儲存失敗：" + e.message);
+    toast(`儲存失敗：${e.message}`);
   }
 }
 
@@ -1325,6 +1389,6 @@ async function saveRules() {
     toast("已更新場地與規則", "good");
     loadSettings(currentSeasonId);
   } catch (e) {
-    toast("儲存失敗：" + e.message);
+    toast(`儲存失敗：${e.message}`);
   }
 }

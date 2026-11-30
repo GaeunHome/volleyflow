@@ -80,9 +80,15 @@ function renderProfile() {
 
 async function saveName() {
   const name = document.getElementById("name-input").value.trim();
-  if (!name) { toast("名稱不得為空白"); return; }
+  if (!name) {
+    toast("名稱不得為空白");
+    return;
+  }
   // Say something either way, so the button never seems to do nothing.
-  if (name === me.name) { toast("名稱未變更"); return; }
+  if (name === me.name) {
+    toast("名稱未變更");
+    return;
+  }
   try {
     const updated = await postJson(API_BASE, `/players/${me.id}/name`, { name }, "PUT");
     // The cached identity holds the old name.
@@ -91,13 +97,9 @@ async function saveName() {
     renderProfile();
     document.getElementById("name-edit").hidden = true;
     document.getElementById("name-row").setAttribute("aria-expanded", "false");
-    toast(
-      updated.name !== name
-        ? `「${name}」已經有人使用，改成了「${updated.name}」`
-        : "已儲存"
-    );
+    toast(updated.name !== name ? `「${name}」已經有人使用，改成了「${updated.name}」` : "已儲存");
   } catch (e) {
-    toast("儲存失敗：" + e.message);
+    toast(`儲存失敗：${e.message}`);
   }
 }
 
@@ -105,20 +107,24 @@ document.getElementById("gender-pick").addEventListener("click", async (e) => {
   const btn = e.target.closest("[data-gender]");
   if (!btn) return;
   const previous = me.gender;
-  me.gender = btn.dataset.gender;  // flip now, confirm after
+  me.gender = btn.dataset.gender; // flip now, confirm after
   renderProfile();
   try {
-    const updated = await postJson(API_BASE, `/players/${me.id}/gender`, { gender: btn.dataset.gender }, "PUT");
+    const updated = await postJson(
+      API_BASE,
+      `/players/${me.id}/gender`,
+      { gender: btn.dataset.gender },
+      "PUT"
+    );
     sessionStorage.removeItem("vf_identity");
     me.gender = updated.gender;
     renderProfile();
   } catch (e) {
     me.gender = previous;
     renderProfile();
-    toast("設定失敗：" + e.message);
+    toast(`設定失敗：${e.message}`);
   }
 });
-
 
 /** One club: its name, the role if organizer, and its balance (已結清 when
  * settled, nothing when unknown; see balanceBadgeHtml). Opens that club's

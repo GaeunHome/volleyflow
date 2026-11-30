@@ -24,7 +24,10 @@ test("no picture is the initial, as before", () => {
 test("a picture sits over the initial, which shows if it fails to load", () => {
   const html = avatarHtml("周安", "https://profile.line-scdn.net/abc");
 
-  assert.match(html, /class="avatar sm has-photo">周<img src="https:\/\/profile\.line-scdn\.net\/abc"/);
+  assert.match(
+    html,
+    /class="avatar sm has-photo">周<img src="https:\/\/profile\.line-scdn\.net\/abc"/
+  );
   assert.match(html, /onerror="this\.remove\(\)"/);
   assert.match(html, /loading="lazy"/);
 });
@@ -45,9 +48,21 @@ test("the game sheet shows a member's picture on their row", () => {
     games: [],
   };
   const game = {
-    id: 1, date: "2026-10-13", status: "scheduled", locked: false, share: "235",
-    absences: [], confirmed_drop_ins: [
-      { id: 9, player_id: 2, player_name: "🐱", gender: "female", covering: null, avatar_url: null },
+    id: 1,
+    date: "2026-10-13",
+    status: "scheduled",
+    locked: false,
+    share: "235",
+    absences: [],
+    confirmed_drop_ins: [
+      {
+        id: 9,
+        player_id: 2,
+        player_name: "🐱",
+        gender: "female",
+        covering: null,
+        avatar_url: null,
+      },
     ],
     waitlist_entries: [],
   };

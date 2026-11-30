@@ -54,7 +54,7 @@ function dateKey(d) {
  * naive UTC, so they are marked as UTC before converting.
  */
 function stampTime(iso) {
-  const stamped = /(Z|[+-]\d\d:\d\d)$/.test(iso) ? iso : iso + "Z";
+  const stamped = /(Z|[+-]\d\d:\d\d)$/.test(iso) ? iso : `${iso}Z`;
   return new Date(stamped).toLocaleString("zh-TW", {
     timeZone: "Asia/Taipei",
     month: "numeric",
@@ -67,7 +67,7 @@ function stampTime(iso) {
 
 /** Weekday label + a relative 今天/明天/已結束 hint for one game date. */
 function describeDate(dateStr) {
-  const date = new Date(dateStr + "T00:00:00");
+  const date = new Date(`${dateStr}T00:00:00`);
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const diffDays = Math.round((date - today) / 86400000);
@@ -140,8 +140,8 @@ function genderTag(g) {
  * read as a season.
  */
 function formatSeasonLabel(season) {
-  const first = new Date(season.first_game_date + "T00:00:00");
-  const last = new Date(season.last_game_date + "T00:00:00");
+  const first = new Date(`${season.first_game_date}T00:00:00`);
+  const last = new Date(`${season.last_game_date}T00:00:00`);
   const fy = first.getFullYear();
   const fm = first.getMonth() + 1;
   const ly = last.getFullYear();

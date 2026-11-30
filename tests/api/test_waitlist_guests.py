@@ -105,7 +105,8 @@ def test_a_guest_promoted_from_the_queue_is_still_theirs_to_cancel(
 
     game = client.get(f"/seasons/{season['id']}", headers=member).json()["games"][0]
     promoted = [d for d in game["confirmed_drop_ins"] if d["player_name"] == "朋友丙"]
-    assert promoted and promoted[0]["signed_up_by_me"] is True
+    assert promoted
+    assert promoted[0]["signed_up_by_me"] is True
     cancel = client.post(f"/drop-ins/{promoted[0]['id']}/cancel", headers=member)
 
     assert cancel.status_code == 200
@@ -159,7 +160,7 @@ def test_picking_someone_no_longer_in_the_club_saves_nobody_and_says_who(
 def test_an_id_from_another_club_does_not_reveal_whose_it_is(
     client: TestClient,
 ) -> None:
-    other_club, other_season = _club(client, capacity=5)
+    _other_club, other_season = _club(client, capacity=5)
     outsider = _bring(
         client, other_season["games"][0]["id"], client.headers, "他隊祕密"
     )

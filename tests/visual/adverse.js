@@ -49,10 +49,7 @@ async function open(browser, who, page_name) {
     seededClubId = seeded.id;
   }
   const page = await browser.newPage({ viewport: { width: 390, height: 900 } });
-  await page.addInitScript(
-    (id) => localStorage.setItem("vf_club", String(id)),
-    seededClubId
-  );
+  await page.addInitScript((id) => localStorage.setItem("vf_club", String(id)), seededClubId);
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e).slice(0, 140)));
   page.on("dialog", (d) => d.accept("1"));
@@ -104,7 +101,11 @@ async function refuseWrites(page) {
 }
 
 const report = (label, problems) => {
-  console.log((problems.length ? "FAIL " : "ok   ") + label + (problems.length ? " — " + problems.join("、") : ""));
+  console.log(
+    (problems.length ? "FAIL " : "ok   ") +
+      label +
+      (problems.length ? ` — ${problems.join("、")}` : "")
+  );
   return problems.length ? 1 : 0;
 };
 
@@ -135,7 +136,9 @@ const report = (label, problems) => {
     // And the server has to agree with the screen once everything lands.
     net.ms = 0;
     const server = await page.evaluate(async () => {
-      const detail = await (await fetch(`${API_BASE}/seasons/${currentSeason.id}`, { headers: authHeader() })).json();
+      const detail = await (
+        await fetch(`${API_BASE}/seasons/${currentSeason.id}`, { headers: authHeader() })
+      ).json();
       const game = detail.games.find((g) => g.id === selectedGameId);
       return game.absences.some((a) => a.player_name === playerName()) ? "absent" : "playing";
     });
@@ -155,8 +158,8 @@ const report = (label, problems) => {
     await page.evaluate(TAP_LEAVE);
     await page.waitForTimeout(2500);
     const after = await page.evaluate(STANCE);
-    const toasted = await page.evaluate(
-      () => [...document.querySelectorAll(".toast")].map((t) => t.textContent).join(" | ")
+    const toasted = await page.evaluate(() =>
+      [...document.querySelectorAll(".toast")].map((t) => t.textContent).join(" | ")
     );
     const problems = [];
     if (after !== before) problems.push(`畫面停在 ${after}，伺服器其實沒接受`);
@@ -172,14 +175,17 @@ const report = (label, problems) => {
     const { page, errors } = await open(browser, "周恆", "organizer.html");
     const net = await slowWrites(page, 1500);
     await page.evaluate(() => {
-      const g = currentSeason.games.find((x) => !describeDate(x.date).isPast) || currentSeason.games[0];
+      const g =
+        currentSeason.games.find((x) => !describeDate(x.date).isPast) || currentSeason.games[0];
       selectGame(g.id);
       openGameSheet();
     });
     await page.waitForTimeout(500);
     for (let i = 0; i < 6; i += 1) {
       await page.evaluate(() => {
-        const b = document.querySelector("#game-detail [data-mark-absent], #game-detail [data-undo-absence]");
+        const b = document.querySelector(
+          "#game-detail [data-mark-absent], #game-detail [data-undo-absence]"
+        );
         if (b && !b.disabled) b.click();
       });
       await page.waitForTimeout(200);
@@ -188,7 +194,8 @@ const report = (label, problems) => {
     await page.waitForTimeout(8000);
     const stuck = await page.evaluate(() => ({
       busy: document.querySelectorAll(".is-busy, [aria-busy='true']").length,
-      disabled: [...document.querySelectorAll("#game-detail button")].filter((b) => b.disabled).length,
+      disabled: [...document.querySelectorAll("#game-detail button")].filter((b) => b.disabled)
+        .length,
       chip: !!document.querySelector("#vf-pending.shown"),
     }));
     const problems = [];
@@ -200,8 +207,6 @@ const report = (label, problems) => {
   }
 
   await browser.close();
-  console.log(
-    failed ? `\n${failed} 項有問題。` : "\n網路很慢或伺服器拒絕時，畫面都還是誠實的。"
-  );
+  console.log(failed ? `\n${failed} 項有問題。` : "\n網路很慢或伺服器拒絕時，畫面都還是誠實的。");
   process.exit(failed ? 1 : 0);
 })();

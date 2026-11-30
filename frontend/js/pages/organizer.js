@@ -86,7 +86,7 @@ async function loadDashboard(seasonId) {
       headers: authHeader(),
     });
   } catch (e) {
-    errorEl.textContent = "連不上伺服器：" + e.message;
+    errorEl.textContent = `連不上伺服器：${e.message}`;
   }
 
   function render(season) {
@@ -103,7 +103,9 @@ async function loadDashboard(seasonId) {
     // Keep the selected game across reloads; reset only for a new season
     // or the first load.
     if (isNewSeason || !season.games.some((g) => g.id === selectedGameId)) {
-      const upcoming = season.games.find((g) => !describeDate(g.date).isPast) || season.games[season.games.length - 1];
+      const upcoming =
+        season.games.find((g) => !describeDate(g.date).isPast) ||
+        season.games[season.games.length - 1];
       selectedGameId = upcoming ? upcoming.id : null;
     }
 
@@ -152,12 +154,7 @@ async function loadTodos() {
     ask(`/clubs/${clubId}/balances?season_id=${currentSeason.id}`),
     ask("/players/me/line-reachable", null),
   ]);
-  const next = buildTodos(
-    currentSeason,
-    requests,
-    balances,
-    reach ? reach.reachable : null
-  );
+  const next = buildTodos(currentSeason, requests, balances, reach ? reach.reachable : null);
   // Skip repainting an unchanged list, except on the first answer, which
   // must clear the spinner.
   const wasLoading = !todosLoaded;
@@ -254,12 +251,16 @@ function renderHero(season) {
     season.games.find((g) => g.id === selectedGameId) ||
     season.games.find((g) => !describeDate(g.date).isPast) ||
     season.games[season.games.length - 1];
-  if (!game) { wrap.innerHTML = '<div class="empty">本季尚無場次</div>'; return; }
+  if (!game) {
+    wrap.innerHTML = '<div class="empty">本季尚無場次</div>';
+    return;
+  }
   selectedGameId = game.id;
   const expected = expectedAttendance(season, game);
-  const shortPill = expected < season.minimum_roster
-    ? `<span class="meta-pill" style="color:var(--warn)">低於最低門檻 <strong>${season.minimum_roster}</strong></span>`
-    : `<span class="meta-pill">最低門檻 <strong>${season.minimum_roster}</strong> 人</span>`;
+  const shortPill =
+    expected < season.minimum_roster
+      ? `<span class="meta-pill" style="color:var(--warn)">低於最低門檻 <strong>${season.minimum_roster}</strong></span>`
+      : `<span class="meta-pill">最低門檻 <strong>${season.minimum_roster}</strong> 人</span>`;
   const cancelled = game.status !== "scheduled";
   // The same card as the member page; 名單 leads because it is where the
   // organizer works.
@@ -302,7 +303,10 @@ function acSwitch(season, game) {
  */
 async function toggleAirConditioning(gameId, on) {
   if (on === currentSeason.games.find((g) => g.id === gameId).air_conditioned) return;
-  const each = acExtraEach(currentSeason, currentSeason.games.find((g) => g.id === gameId));
+  const each = acExtraEach(
+    currentSeason,
+    currentSeason.games.find((g) => g.id === gameId)
+  );
   // Both figures: the club's bill moves by the whole surcharge, each
   // member's share by their part. Correcting the forecast without moving
   // the total is on 設定 · 冷氣場次.
@@ -315,7 +319,7 @@ async function toggleAirConditioning(gameId, on) {
     await postJson(API_BASE, `/games/${gameId}/air-conditioning`, { air_conditioned: on }, "PUT");
     await loadDashboard(currentSeason.id);
   } catch (e) {
-    toast("改冷氣設定失敗：" + e.message);
+    toast(`改冷氣設定失敗：${e.message}`);
   }
 }
 
@@ -329,12 +333,12 @@ function calendarState(game) {
 
 function renderCalendar() {
   if (!currentSeason) return;
-  renderMonthCalendar(
-    document.getElementById("month-cal"),
-    currentSeason.games,
-    selectGame,
-    { stateOf: calendarState, selectedId: selectedGameId, awayLabel: "已取消", viewKey: currentSeason.id }
-  );
+  renderMonthCalendar(document.getElementById("month-cal"), currentSeason.games, selectGame, {
+    stateOf: calendarState,
+    selectedId: selectedGameId,
+    awayLabel: "已取消",
+    viewKey: currentSeason.id,
+  });
 }
 
 function selectGame(gameId) {
@@ -363,9 +367,10 @@ function renderSelectedGameDetail() {
     compactHead: true,
     // The same pills the member sees on this game.
     heroMetaPills: [acPill(currentSeason, game)],
-    statusHtml: game.status === "scheduled"
-      ? ""
-      : `<div class="hero-status absent">${statusLabel(game.status)}</div>`,
+    statusHtml:
+      game.status === "scheduled"
+        ? ""
+        : `<div class="hero-status absent">${statusLabel(game.status)}</div>`,
     clubMembers,
     pickFromWholeClub: true,
     myGuests,
@@ -424,36 +429,36 @@ function settleRosterChange(token, succeeded) {
 
 async function assignSubstitute(absenceId, name, gender, target) {
   return whileBusy(target, async () => {
-  let changeToken = null;
-  try {
-    // Turn the id into a name before the reload removes them.
-    const game = currentSeason.games.find((g) => g.id === selectedGameId) || {};
-    const playingBefore = game.confirmed_drop_ins || [];
-    const absence = (game.absences || []).find((a) => a.id === absenceId);
-    changeToken = markGameDetailChange(
-      document.getElementById("game-detail"),
-      "absent",
-      absence ? [absence.player_name] : []
-    );
-    repaintRosterChange();
-    const result = await postJson(
-      API_BASE,
-      `/absences/${absenceId}/substitute`,
-      { player_name: name, gender },
-      "PUT"
-    );
-    const bumped = playingBefore.find((d) => d.player_id === result.displaced_player_id);
-    applySubstituteLocally(currentSeason, selectedGameId, absenceId, result, { name, gender });
-    settleRosterChange(changeToken, true);
-    toast(
-      bumped ? `已指定 ${name} 代打，${bumped.player_name} 回到候補` : `已指定 ${name} 代打`,
-      "good"
-    );
-    refreshQuietly();
-  } catch (e) {
-    settleRosterChange(changeToken, false);
-    toast("設定代打失敗：" + e.message);
-  }
+    let changeToken = null;
+    try {
+      // Turn the id into a name before the reload removes them.
+      const game = currentSeason.games.find((g) => g.id === selectedGameId) || {};
+      const playingBefore = game.confirmed_drop_ins || [];
+      const absence = (game.absences || []).find((a) => a.id === absenceId);
+      changeToken = markGameDetailChange(
+        document.getElementById("game-detail"),
+        "absent",
+        absence ? [absence.player_name] : []
+      );
+      repaintRosterChange();
+      const result = await postJson(
+        API_BASE,
+        `/absences/${absenceId}/substitute`,
+        { player_name: name, gender },
+        "PUT"
+      );
+      const bumped = playingBefore.find((d) => d.player_id === result.displaced_player_id);
+      applySubstituteLocally(currentSeason, selectedGameId, absenceId, result, { name, gender });
+      settleRosterChange(changeToken, true);
+      toast(
+        bumped ? `已指定 ${name} 代打，${bumped.player_name} 回到候補` : `已指定 ${name} 代打`,
+        "good"
+      );
+      refreshQuietly();
+    } catch (e) {
+      settleRosterChange(changeToken, false);
+      toast(`設定代打失敗：${e.message}`);
+    }
   });
 }
 
@@ -463,30 +468,28 @@ async function assignSubstitute(absenceId, name, gender, target) {
 async function recordAbsenceWithSubstituteFor(playerName, name, gender, target) {
   const gameId = selectedGameId;
   return whileBusy(target, async () => {
-  let changeToken = null;
-  try {
-    changeToken = markGameDetailChange(
-      document.getElementById("game-detail"),
-      "absent",
-      [playerName]
-    );
-    repaintRosterChange();
-    const result = await postJson(API_BASE, "/absences", {
-      player_name: playerName,
-      game_id: gameId,
-      substitute: { player_name: name, gender },
-    });
-    applyAbsenceWithSubstituteLocally(currentSeason, gameId, playerName, result, {
-      name,
-      gender,
-    });
-    settleRosterChange(changeToken, true);
-    toast(`已替 ${playerName} 請假，由 ${name} 代打`, "good");
-    refreshQuietly();
-  } catch (e) {
-    settleRosterChange(changeToken, false);
-    toast("請假並指定代打失敗：" + e.message);
-  }
+    let changeToken = null;
+    try {
+      changeToken = markGameDetailChange(document.getElementById("game-detail"), "absent", [
+        playerName,
+      ]);
+      repaintRosterChange();
+      const result = await postJson(API_BASE, "/absences", {
+        player_name: playerName,
+        game_id: gameId,
+        substitute: { player_name: name, gender },
+      });
+      applyAbsenceWithSubstituteLocally(currentSeason, gameId, playerName, result, {
+        name,
+        gender,
+      });
+      settleRosterChange(changeToken, true);
+      toast(`已替 ${playerName} 請假，由 ${name} 代打`, "good");
+      refreshQuietly();
+    } catch (e) {
+      settleRosterChange(changeToken, false);
+      toast(`請假並指定代打失敗：${e.message}`);
+    }
   });
 }
 
@@ -543,11 +546,9 @@ async function recordAbsenceFor(playerName, btn) {
         covered_by: null,
         filled_by: promotedName,
       });
-      changeToken = markGameDetailChange(
-        document.getElementById("game-detail"),
-        "absent",
-        [playerName]
-      );
+      changeToken = markGameDetailChange(document.getElementById("game-detail"), "absent", [
+        playerName,
+      ]);
     },
     async () => {
       const created = await postJson(API_BASE, "/absences", {
@@ -582,7 +583,8 @@ async function recordAbsenceFor(playerName, btn) {
   if (
     needsRefreshAfter(result) ||
     Boolean(promotedName) !== Boolean(result && result.promoted_from_waitlist)
-  ) refreshQuietly();
+  )
+    refreshQuietly();
 }
 
 async function cancelAbsenceFor(absenceId, btn) {
@@ -640,7 +642,8 @@ async function cancelAbsenceFor(absenceId, btn) {
   if (
     needsRefreshAfter(result) ||
     Boolean(releasedName) !== Boolean(result && result.released_player_id)
-  ) refreshQuietly();
+  )
+    refreshQuietly();
 }
 
 async function addDropIn(name, gender, btn) {
@@ -685,8 +688,9 @@ async function addDropIn(name, gender, btn) {
       });
       // Set a new drop-in's gender for the roster's male/female count.
       if (gender && created.player_id) {
-        await postJson(API_BASE, `/players/${created.player_id}/gender`, { gender }, "PUT")
-          .catch(() => {});
+        await postJson(API_BASE, `/players/${created.player_id}/gender`, { gender }, "PUT").catch(
+          () => {}
+        );
       }
       return created;
     },
@@ -694,9 +698,7 @@ async function addDropIn(name, gender, btn) {
     (created, season) => {
       if (created.status !== predictedStatus) return;
       const game = season.games.find((g) => g.id === gameId);
-      const rows = created.status === "confirmed"
-        ? game.confirmed_drop_ins
-        : game.waitlist_entries;
+      const rows = created.status === "confirmed" ? game.confirmed_drop_ins : game.waitlist_entries;
       const row = rows.find((item) => item.id === -1 && item.player_name === name);
       if (row) {
         row.id = created.id;
@@ -709,9 +711,7 @@ async function addDropIn(name, gender, btn) {
   if (input) input.value = "";
   if (result) {
     toast(
-      result.status === "confirmed"
-        ? `${name} 已加入出席名單`
-        : `${name} 已加入候補名單`,
+      result.status === "confirmed" ? `${name} 已加入出席名單` : `${name} 已加入候補名單`,
       "good"
     );
   }
@@ -731,11 +731,7 @@ async function leaveWaitlistFor(entryId, btn) {
       for (const g of season.games) {
         g.waitlist_entries = g.waitlist_entries.filter((w) => w.id !== entryId);
       }
-      changeToken = markGameDetailChange(
-        document.getElementById("game-detail"),
-        "queued",
-        []
-      );
+      changeToken = markGameDetailChange(document.getElementById("game-detail"), "queued", []);
     },
     () => postJson(API_BASE, `/waitlist/${entryId}/cancel`, {}),
     "移除候補失敗："
@@ -756,7 +752,9 @@ async function promoteFromWaitlist(entryId, target, replacingDropInId) {
     : null;
 
   if (isGameFull(currentSeason, game) && !replacing) {
-    toast(`本場已滿 ${currentSeason.capacity} 人，且沒有可換下的臨打。請先登記一位請假，或於設定調高人數上限。`);
+    toast(
+      `本場已滿 ${currentSeason.capacity} 人，且沒有可換下的臨打。請先登記一位請假，或於設定調高人數上限。`
+    );
     return;
   }
 
@@ -764,27 +762,25 @@ async function promoteFromWaitlist(entryId, target, replacingDropInId) {
   const result = await optimistically(
     (season) => {
       // Move with placeholders now; the real ids arrive below.
-      promoteWaitlistLocally(
-        season,
-        game.id,
-        entryId,
-        replacing ? replacing.id : null,
-        { player_id: entry.player_id || -1, drop_in_id: -1 }
-      );
-      changeToken = markGameDetailChange(
-        document.getElementById("game-detail"),
-        "attending",
-        [entry.player_name]
-      );
+      promoteWaitlistLocally(season, game.id, entryId, replacing ? replacing.id : null, {
+        player_id: entry.player_id || -1,
+        drop_in_id: -1,
+      });
+      changeToken = markGameDetailChange(document.getElementById("game-detail"), "attending", [
+        entry.player_name,
+      ]);
     },
-    () => postJson(API_BASE, `/waitlist/${entryId}/promote`, {
-      replacing_drop_in_id: replacing ? replacing.id : null,
-    }),
+    () =>
+      postJson(API_BASE, `/waitlist/${entryId}/promote`, {
+        replacing_drop_in_id: replacing ? replacing.id : null,
+      }),
     "遞補失敗：",
     (answer, season) => {
       const current = season.games
         .find((item) => item.id === game.id)
-        ?.confirmed_drop_ins.find((item) => item.id === -1 && item.player_name === entry.player_name);
+        ?.confirmed_drop_ins.find(
+          (item) => item.id === -1 && item.player_name === entry.player_name
+        );
       if (current) {
         current.id = answer.drop_in_id;
         current.player_id = answer.player_id;
@@ -815,11 +811,7 @@ async function cancelSubstitute(dropInId, btn) {
     // Clears the absence that named them too; see removeDropInLocally.
     (season) => {
       removeDropInLocally(season, dropInId);
-      changeToken = markGameDetailChange(
-        document.getElementById("game-detail"),
-        "attending",
-        []
-      );
+      changeToken = markGameDetailChange(document.getElementById("game-detail"), "attending", []);
     },
     () => postJson(API_BASE, `/drop-ins/${dropInId}/cancel`, {}),
     "移除失敗：",

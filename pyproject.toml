@@ -41,13 +41,52 @@ extend-exclude = ["alembic/versions"]
 
 [tool.ruff.lint]
 select = [
-    "E",   # pycodestyle
-    "F",   # pyflakes
-    "I",   # isort
-    "UP",  # pyupgrade
-    "B",   # flake8-bugbear
-    "SIM", # flake8-simplify
+    "E",    # pycodestyle
+    "F",    # pyflakes
+    "I",    # isort
+    "UP",   # pyupgrade
+    "B",    # flake8-bugbear
+    "SIM",  # flake8-simplify
+    "C4",   # flake8-comprehensions
+    "ERA",  # commented-out code
+    "ISC",  # implicit string concatenation
+    "LOG",  # logging misuse
+    "N",    # pep8-naming
+    "PERF", # performance anti-patterns
+    "PIE",  # misc. lints
+    "PT",   # pytest style
+    "PTH",  # pathlib over os.path
+    "RET",  # return statements
+    "RUF",  # ruff's own rules
+    "S",    # bandit security checks
+    "T20",  # print statements
 ]
+ignore = [
+    # Full-width punctuation in Chinese UI text is intended, not a
+    # look-alike character.
+    "RUF001", "RUF002", "RUF003",
+    # `assert` narrows types for mypy; the app never runs under -O.
+    "S101",
+    # dict(rows) over SQLAlchemy rows loses their tuple typing under mypy;
+    # the comprehension keeps it.
+    "C416",
+]
+# Deliberately not selected:
+#   DTZ  — the database stores naive UTC on purpose (see db/models.py).
+#   FURB — FURB157 would turn Decimal("200") into Decimal(200); amounts
+#          stay strings so every Decimal is written the same way.
+#   PL, ARG, FBT, TC — mostly false positives against FastAPI dependency
+#          injection, pytest fixtures and runtime-evaluated annotations.
+
+[tool.ruff.lint.per-file-ignores]
+# Test credentials and seeded randomness are test data, not secrets.
+"tests/**" = ["S105", "S106", "S311", "T20"]
+# Command-line tools report by printing, and their SQL interpolates table
+# names from SQLAlchemy metadata, never input.
+"scripts/**" = ["S608", "T20"]
+# Entry points run by GitHub Actions (`python -m ...`) that print a summary.
+"src/volleyflow/notify/reminders.py" = ["T20"]
+"src/volleyflow/notify/rich_menu.py" = ["T20"]
 
 [tool.ruff.lint.flake8-bugbear]
 # FastAPI's dependency-injection pattern requires calling Depends() as a

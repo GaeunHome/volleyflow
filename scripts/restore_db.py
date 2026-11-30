@@ -66,7 +66,7 @@ def _defer_self_references(table: Any, rows: list[dict[str, Any]]) -> list[Any]:
     if not columns:
         return []
 
-    key = list(table.primary_key.columns)[0]
+    key = next(iter(table.primary_key.columns))
     updates: list[Any] = []
     for row in rows:
         pointing = {name: row[name] for name in columns if row.get(name) is not None}

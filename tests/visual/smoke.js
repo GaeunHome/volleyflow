@@ -236,7 +236,7 @@ async function auditPage(browser, path) {
     }
     if (r.status() >= 500) {
       const body = await r.text().catch(() => "?");
-      errors.push(line + " -- " + body.slice(0, 300));
+      errors.push(`${line} -- ${body.slice(0, 300)}`);
     } else {
       notes.push(line);
     }

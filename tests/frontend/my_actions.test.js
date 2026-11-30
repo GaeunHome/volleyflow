@@ -67,9 +67,7 @@ test("a member whose leave is covered can cancel the substitute", () => {
   const { season, game } = fixture({
     game: {
       absences: [{ id: 100, player_name: "周安", covered_by: "Jason" }],
-      confirmed_drop_ins: [
-        { id: 200, player_name: "Jason", covering: "周安", gender: "male" },
-      ],
+      confirmed_drop_ins: [{ id: 200, player_name: "Jason", covering: "周安", gender: "male" }],
     },
   });
   as("周安");
@@ -156,10 +154,8 @@ test("a locked game offers nothing at all", () => {
 test("a substitute's name is escaped — it was typed by a person", () => {
   const { season, game } = fixture({
     game: {
-      absences: [{ id: 100, player_name: "周安", covered_by: '<img src=x onerror=alert(1)>' }],
-      confirmed_drop_ins: [
-        { id: 200, player_name: "x", covering: "周安", gender: null },
-      ],
+      absences: [{ id: 100, player_name: "周安", covered_by: "<img src=x onerror=alert(1)>" }],
+      confirmed_drop_ins: [{ id: 200, player_name: "x", covering: "周安", gender: null }],
     },
   });
   as("周安");

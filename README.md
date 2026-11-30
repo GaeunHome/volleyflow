@@ -86,7 +86,7 @@ lives in Postgres. The billing engine (`pricing.py`, `settlement.py`,
 | Notifications | LINE Messaging API |
 | Hosting | Render (API), GitHub Pages (frontend) |
 | CI and schedules | GitHub Actions |
-| Quality | pytest, Node's test runner, Playwright, ruff, mypy --strict, import-linter |
+| Quality | pytest, Node's test runner, Playwright, ruff, Biome, mypy --strict, import-linter |
 
 ## Key design decisions
 

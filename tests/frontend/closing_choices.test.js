@@ -64,7 +64,9 @@ test("a settled-up member is left out entirely", () => {
 test("every row starts on 保留至下一季", () => {
   const { list } = setup();
 
-  const kept = list.innerHTML.match(/aria-checked="true"\s+class="selected"\s+onclick="pickClosing\(\d, 'keep'\)"/g);
+  const kept = list.innerHTML.match(
+    /aria-checked="true"\s+class="selected"\s+onclick="pickClosing\(\d, 'keep'\)"/g
+  );
   assert.equal((kept || []).length, 2);
 });
 
@@ -88,10 +90,7 @@ test("the line under the list says what settling will write", () => {
 
 function seasonEnding(lastDate, games = []) {
   return {
-    games: [
-      ...games,
-      { id: 99, date: lastDate, status: "scheduled", absences: [] },
-    ],
+    games: [...games, { id: 99, date: lastDate, status: "scheduled", absences: [] }],
   };
 }
 

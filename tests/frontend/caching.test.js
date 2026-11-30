@@ -143,7 +143,14 @@ test("a cached club list without the chosen club does not replace it", async () 
   });
   const clubEl = makeSelect();
 
-  await initClubAndSeasonPickers("http://x", clubEl, makeSelect(), "k", () => {}, () => {});
+  await initClubAndSeasonPickers(
+    "http://x",
+    clubEl,
+    makeSelect(),
+    "k",
+    () => {},
+    () => {}
+  );
 
   assert.equal(currentClubId(), "5");
   assert.equal(clubEl.value, "5");
@@ -307,7 +314,10 @@ test("a season in one state needs no legend at all", () => {
 
 test("the organizer's calendar says 已取消 where a member's says 你請假", () => {
   const { renderMonthCalendar } = load();
-  const games = [{ id: 1, date: "2026-09-08" }, { id: 2, date: "2026-09-15" }];
+  const games = [
+    { id: 1, date: "2026-09-08" },
+    { id: 2, date: "2026-09-15" },
+  ];
   const stateOf = (g) => (g.id === 1 ? "away" : "");
 
   const member = makeElement();
@@ -328,7 +338,10 @@ test("a management picker lists only the clubs you organize", () => {
     { id: 2, name: "測試二", role: "member" },
   ];
   const organizerOnly = (c) => c.role === "organizer";
-  assert.deepEqual(clubs.filter(organizerOnly).map((c) => c.name), ["我開的"]);
+  assert.deepEqual(
+    clubs.filter(organizerOnly).map((c) => c.name),
+    ["我開的"]
+  );
 });
 
 test("the picker really applies the filter it is handed", async () => {

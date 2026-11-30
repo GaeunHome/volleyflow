@@ -67,7 +67,10 @@ function inDays(days) {
   await post(
     `/clubs/${club.id}/join`,
     { invite: invite.token, wants_fixed_membership: true },
-    { Authorization: `Bearer dev:${encodeURIComponent(MEMBER)}`, "Content-Type": "application/json" }
+    {
+      Authorization: `Bearer dev:${encodeURIComponent(MEMBER)}`,
+      "Content-Type": "application/json",
+    }
   );
   await post(`/clubs/${club.id}/members/${member.id}/approve`, { as_fixed: true });
 
@@ -92,15 +95,17 @@ function inDays(days) {
 
   try {
     await page.goto(`${BASE}/member.html?as=${encodeURIComponent(MEMBER)}`);
-    await page.waitForFunction(
-      () => typeof currentSeason !== "undefined" && currentSeason,
-      null,
-      { timeout: 20000 }
-    );
+    await page.waitForFunction(() => typeof currentSeason !== "undefined" && currentSeason, null, {
+      timeout: 20000,
+    });
     await page.waitForTimeout(600);
 
     const opening = await page.evaluate(() => ({
-      hero: document.querySelector("#hero-wrap").innerText.replace(/\s+/g, " ").trim().slice(0, 120),
+      hero: document
+        .querySelector("#hero-wrap")
+        .innerText.replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 120),
       canTakeLeave: !!document.querySelector('#hero-wrap button[onclick^="recordAbsence"]'),
     }));
     report("打開就看到下一場，而且可以請假", [
@@ -118,7 +123,9 @@ function inDays(days) {
     const awayNames = serverAfterLeave.games[0].absences.map((a) => a.player_name);
     report("請假之後，畫面和伺服器都說你不來了", [
       ...(afterLeave.canCancel ? [] : ["按鈕沒有換成取消請假"]),
-      ...(awayNames.includes(MEMBER) ? [] : [`伺服器上的請假名單是 ${awayNames.join("、") || "空的"}`]),
+      ...(awayNames.includes(MEMBER)
+        ? []
+        : [`伺服器上的請假名單是 ${awayNames.join("、") || "空的"}`]),
     ]);
 
     // 請假了，但還沒有人遞補，所以還是不退費. The only step where an absence exists and
@@ -176,7 +183,11 @@ function inDays(days) {
     // another person's evening. This is the state a member actually
     // sees, so it is checked rather than clicked past.
     const covering = await page.evaluate(() => ({
-      text: document.getElementById("hero-wrap").innerText.replace(/\s+/g, " ").trim().slice(0, 160),
+      text: document
+        .getElementById("hero-wrap")
+        .innerText.replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 160),
       cancelsSub: !!document.querySelector('#hero-wrap button[onclick^="cancelDropIn"]'),
     }));
     report("安排好代打之後，資訊卡說得出是誰替你上場", [
@@ -246,7 +257,9 @@ function inDays(days) {
     const ledger = await page.evaluate(() => ({
       open: !document.getElementById("ledger-backdrop").hidden,
       total: (document.getElementById("lg-total") || {}).innerText || "",
-      entries: document.querySelectorAll("#lg-entries .set-row, #lg-entries .m-row, #lg-entries > div").length,
+      entries: document.querySelectorAll(
+        "#lg-entries .set-row, #lg-entries .m-row, #lg-entries > div"
+      ).length,
       // The zero case: the stand-in was cancelled and the leave
       // withdrawn, so nothing is refundable and the block says $0 and
       // why.

@@ -144,14 +144,8 @@ identityReady.then((identified) => {
    * Checked against `active`, so a club they have left is not opened.
    */
   const remembered = currentClubId();
-  const remembersOneOfThese = active.some(
-    (c) => String(c.id) === String(remembered)
-  );
-  if (
-    !namedClub &&
-    (forceClubPicker || !remembersOneOfThese) &&
-    active.length > 1
-  ) {
+  const remembersOneOfThese = active.some((c) => String(c.id) === String(remembered));
+  if (!namedClub && (forceClubPicker || !remembersOneOfThese) && active.length > 1) {
     renderClubPicker(active);
     return;
   }
@@ -268,7 +262,7 @@ function renderClubPicker(clubs) {
     });
   });
 
-  clubs.forEach((c) => fillClubNextGame(c.id));
+  for (const c of clubs) fillClubNextGame(c.id);
 }
 
 /** One club's next game, read after the picker is drawn: its seasons
@@ -280,23 +274,17 @@ async function fillClubNextGame(clubId) {
   if (!el) return;
   try {
     const headers = authHeader();
-    const seasons = await (
-      await fetch(`${API_BASE}/clubs/${clubId}/seasons`, { headers })
-    ).json();
+    const seasons = await (await fetch(`${API_BASE}/clubs/${clubId}/seasons`, { headers })).json();
     if (!Array.isArray(seasons) || !seasons.length) {
       el.textContent = "尚未排定場次";
       return;
     }
-    const season = await (
-      await fetch(`${API_BASE}/seasons/${seasons[0].id}`, { headers })
-    ).json();
+    const season = await (await fetch(`${API_BASE}/seasons/${seasons[0].id}`, { headers })).json();
 
     // Local date: toISOString() would give the UTC date.
     const now = new Date();
     const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-    const next = (season.games || []).find(
-      (g) => g.date >= today && g.status !== "cancelled"
-    );
+    const next = (season.games || []).find((g) => g.date >= today && g.status !== "cancelled");
     if (!next) {
       el.textContent = "本季已結束";
       return;
@@ -316,33 +304,33 @@ async function fillClubNextGame(clubId) {
 }
 
 function startPickers() {
-initClubAndSeasonPickers(
-  API_BASE,
-  (function () {
-    // initClubAndSeasonPickers needs real <select> elements; a hidden one
-    // drives it while the club chip is the visible control.
-    const el = document.createElement("select");
-    el.hidden = true;
-    document.body.appendChild(el);
-    return el;
-  })(),
-  document.getElementById("season-picker"),
-  "vf_season",
-  (id) => {
-    stopLoadingEscalation();
-    renderClubChip();
-    renderManageButton();
-    // The club may have been chosen after the ledger was first loaded.
-    if (String(currentClubId()) !== String(myLedgerClubId)) loadMyLedger();
-    if (id) loadSeason(id);
-    else renderNoSeason();
-  },
-  (e) => showPageError(document.getElementById("hero-wrap"), e.message),
-  null,
-  // refreshMyClubs already read these clubs (with the fixed-member
-  // answer), so they are handed over rather than fetched again.
-  { list: myClubs.filter((c) => c.status !== "pending"), fresh: myClubsAreCurrent }
-);
+  initClubAndSeasonPickers(
+    API_BASE,
+    (() => {
+      // initClubAndSeasonPickers needs real <select> elements; a hidden one
+      // drives it while the club chip is the visible control.
+      const el = document.createElement("select");
+      el.hidden = true;
+      document.body.appendChild(el);
+      return el;
+    })(),
+    document.getElementById("season-picker"),
+    "vf_season",
+    (id) => {
+      stopLoadingEscalation();
+      renderClubChip();
+      renderManageButton();
+      // The club may have been chosen after the ledger was first loaded.
+      if (String(currentClubId()) !== String(myLedgerClubId)) loadMyLedger();
+      if (id) loadSeason(id);
+      else renderNoSeason();
+    },
+    (e) => showPageError(document.getElementById("hero-wrap"), e.message),
+    null,
+    // refreshMyClubs already read these clubs (with the fixed-member
+    // answer), so they are handed over rather than fetched again.
+    { list: myClubs.filter((c) => c.status !== "pending"), fresh: myClubsAreCurrent }
+  );
 }
 
 /** No season to show: the player is in no club, or the club has not
@@ -440,19 +428,18 @@ function renderManageButton() {
   const badge = document.getElementById("manage-badge");
   badge.hidden = waiting === 0;
   badge.textContent = String(waiting);
-  document.getElementById("manage-link").href = waiting ? "organizer-members.html" : "organizer.html";
+  document.getElementById("manage-link").href = waiting
+    ? "organizer-members.html"
+    : "organizer.html";
 }
 
 function renderClubChip() {
   const clubId = currentClubId();
   // As in renderManageButton: nothing while 要看哪一隊 is up.
-  const club = pickingClub
-    ? null
-    : allClubs.find((c) => String(c.id) === String(clubId));
+  const club = pickingClub ? null : allClubs.find((c) => String(c.id) === String(clubId));
   document.getElementById("club-chip-name").textContent = club ? club.name : "選擇球隊";
   document.getElementById("club-dot").textContent = club ? firstGrapheme(club.name) : "-";
 }
-
 
 /** Why this viewer may look but not act, or null if they may act. A reason
  * rather than a boolean, because each case needs its own words.
@@ -474,9 +461,7 @@ function viewingOnlyReason(membership, onRoster) {
 
 function currentViewingOnlyReason() {
   const mine = myClubs.find((c) => String(c.id) === String(currentClubId()));
-  const onRoster = !!(
-    currentSeason && currentSeason.members.some((m) => m.name === playerName())
-  );
+  const onRoster = !!(currentSeason && currentSeason.members.some((m) => m.name === playerName()));
   return viewingOnlyReason(mine, onRoster);
 }
 
@@ -491,7 +476,7 @@ async function joinFromPrompt(wantsFixed, btn) {
     // Already asked (a second tap or device): the request is in.
     if (!/^Already asked to join/.test(e.rawMessage || "")) {
       done();
-      toast("申請沒有送出：" + e.message);
+      toast(`申請沒有送出：${e.message}`);
       return;
     }
   }
@@ -517,9 +502,10 @@ function renderClubRows() {
   const rows = allClubs.map((c) => {
     const mine = myClubs.find((m) => String(m.id) === String(c.id));
     const roleTag = mine && mine.role === "organizer" ? '<span class="role-tag">管理員</span>' : "";
-    const manageLink = mine && mine.role === "organizer"
-      ? `<button type="button" class="club-row-manage" data-manage="${c.id}">管理 →</button>`
-      : "";
+    const manageLink =
+      mine && mine.role === "organizer"
+        ? `<button type="button" class="club-row-manage" data-manage="${c.id}">管理 →</button>`
+        : "";
     return `
       <button type="button" class="club-row${String(c.id) === String(clubId) ? " on" : ""}" data-pick-club="${c.id}">
         <i class="club-dot">${escapeHtml(firstGrapheme(c.name))}</i>
@@ -561,9 +547,7 @@ document.getElementById("club-rows").addEventListener("click", (e) => {
 });
 
 function promptJoinClub() {
-  toast(
-    "請向管理員索取「連結加入」的網址，用 LINE 打開即可自動加入該球隊。"
-  );
+  toast("請向管理員索取「連結加入」的網址，用 LINE 打開即可自動加入該球隊。");
 }
 
 async function createClub() {
@@ -578,7 +562,7 @@ async function createClub() {
     rememberId(CLUB_STORAGE_KEY, String(club.id));
     location.reload();
   } catch (e) {
-    toast("建立失敗：" + e.message);
+    toast(`建立失敗：${e.message}`);
   }
 }
 
@@ -622,7 +606,7 @@ async function loadSeason(seasonId) {
       headers: authHeader(),
     });
   } catch (e) {
-    if (seasonLoad.current(ticket)) errorEl.textContent = "連不上伺服器：" + e.message;
+    if (seasonLoad.current(ticket)) errorEl.textContent = `連不上伺服器：${e.message}`;
   }
 
   function render(season) {
@@ -641,7 +625,9 @@ async function loadSeason(seasonId) {
     currentSeason = season;
     seasonLoaded = true;
     if (isNewSeason || !season.games.some((g) => g.id === selectedGameId)) {
-      const upcoming = season.games.find((g) => !describeDate(g.date).isPast) || season.games[season.games.length - 1];
+      const upcoming =
+        season.games.find((g) => !describeDate(g.date).isPast) ||
+        season.games[season.games.length - 1];
       selectedGameId = upcoming ? upcoming.id : null;
     }
     document.getElementById("season-picker").hidden = false;
@@ -707,9 +693,10 @@ function renderHero(season) {
     return;
   }
   selectedGameId = game.id;
-  const deadlinePill = season.change_deadline_hours != null
-    ? `<span class="meta-pill">更動截止 <strong>開賽前 ${season.change_deadline_hours} 小時</strong></span>`
-    : "";
+  const deadlinePill =
+    season.change_deadline_hours != null
+      ? `<span class="meta-pill">更動截止 <strong>開賽前 ${season.change_deadline_hours} 小時</strong></span>`
+      : "";
   const mine = myActions(season, game);
   // Everything about this date, including the way into the roster, is in
   // this one card.
@@ -739,12 +726,11 @@ function calendarState(game) {
 
 function renderCalendar() {
   if (!currentSeason) return;
-  renderMonthCalendar(
-    document.getElementById("month-cal"),
-    currentSeason.games,
-    selectGame,
-    { stateOf: calendarState, selectedId: selectedGameId, viewKey: currentSeason.id }
-  );
+  renderMonthCalendar(document.getElementById("month-cal"), currentSeason.games, selectGame, {
+    stateOf: calendarState,
+    selectedId: selectedGameId,
+    viewKey: currentSeason.id,
+  });
 }
 
 function renderSelectedGameDetail() {
@@ -754,9 +740,10 @@ function renderSelectedGameDetail() {
     el.innerHTML = '<div class="empty">本季尚無場次</div>';
     return;
   }
-  const deadlinePill = currentSeason.change_deadline_hours != null
-    ? `<span class="meta-pill">更動截止 <strong>開賽前 ${currentSeason.change_deadline_hours} 小時</strong></span>`
-    : "";
+  const deadlinePill =
+    currentSeason.change_deadline_hours != null
+      ? `<span class="meta-pill">更動截止 <strong>開賽前 ${currentSeason.change_deadline_hours} 小時</strong></span>`
+      : "";
   renderGameDetail(el, currentSeason, game, {
     asMember: true,
     heroMetaPills: [acPill(currentSeason, game), deadlinePill],
@@ -799,8 +786,12 @@ function openSubstitutePicker(absenceId) {
   }
 }
 
-function openGameSheet() { document.getElementById("game-sheet-backdrop").hidden = false; }
-function closeGameSheet() { document.getElementById("game-sheet-backdrop").hidden = true; }
+function openGameSheet() {
+  document.getElementById("game-sheet-backdrop").hidden = false;
+}
+function closeGameSheet() {
+  document.getElementById("game-sheet-backdrop").hidden = true;
+}
 
 /** Ends the roster move started on the tap: repaints the completion first,
  * so the caller's success message lands in the same frame. A stale
@@ -818,32 +809,37 @@ async function assignSubstitute(absenceId, name, gender, target) {
   // The server decides who is displaced, so the button shows the wait;
   // the response is enough to move the rows without another read.
   return whileBusy(target, async () => {
-  let changeToken = null;
-  try {
-    // Noted before the call: the response has only an id.
-    const game = currentSeason.games.find((g) => g.id === selectedGameId) || {};
-    const playingBefore = game.confirmed_drop_ins || [];
-    const absence = (game.absences || []).find((a) => a.id === absenceId);
-    changeToken = markGameDetailChange(
-      document.getElementById("game-detail"),
-      "absent",
-      absence ? [absence.player_name] : []
-    );
-    repaintGame();
-    const result = await postJson(API_BASE, `/absences/${absenceId}/substitute`, { player_name: name, gender }, "PUT");
-    const bumped = playingBefore.find((d) => d.player_id === result.displaced_player_id);
-    applySubstituteLocally(currentSeason, selectedGameId, absenceId, result, { name, gender });
-    settleRosterChange(changeToken, true);
-    // Name whoever went back to the queue.
-    toast(
-      bumped ? `已指定 ${name} 代打，${bumped.player_name} 回到候補` : `已指定 ${name} 代打`,
-      "good"
-    );
-    refreshSeasonQuietly();
-  } catch (e) {
-    settleRosterChange(changeToken, false);
-    toast("指定代打失敗：" + e.message);
-  }
+    let changeToken = null;
+    try {
+      // Noted before the call: the response has only an id.
+      const game = currentSeason.games.find((g) => g.id === selectedGameId) || {};
+      const playingBefore = game.confirmed_drop_ins || [];
+      const absence = (game.absences || []).find((a) => a.id === absenceId);
+      changeToken = markGameDetailChange(
+        document.getElementById("game-detail"),
+        "absent",
+        absence ? [absence.player_name] : []
+      );
+      repaintGame();
+      const result = await postJson(
+        API_BASE,
+        `/absences/${absenceId}/substitute`,
+        { player_name: name, gender },
+        "PUT"
+      );
+      const bumped = playingBefore.find((d) => d.player_id === result.displaced_player_id);
+      applySubstituteLocally(currentSeason, selectedGameId, absenceId, result, { name, gender });
+      settleRosterChange(changeToken, true);
+      // Name whoever went back to the queue.
+      toast(
+        bumped ? `已指定 ${name} 代打，${bumped.player_name} 回到候補` : `已指定 ${name} 代打`,
+        "good"
+      );
+      refreshSeasonQuietly();
+    } catch (e) {
+      settleRosterChange(changeToken, false);
+      toast(`指定代打失敗：${e.message}`);
+    }
   });
 }
 
@@ -862,30 +858,26 @@ function pickSubstituteAndLeave(gameId) {
 async function recordAbsenceWithSubstitute(gameId, subName, gender, target) {
   const name = playerName();
   return whileBusy(target, async () => {
-  let changeToken = null;
-  try {
-    changeToken = markGameDetailChange(
-      document.getElementById("game-detail"),
-      "absent",
-      [name]
-    );
-    repaintGame();
-    const result = await postJson(API_BASE, "/absences", {
-      player_name: name,
-      game_id: gameId,
-      substitute: { player_name: subName, gender },
-    });
-    applyAbsenceWithSubstituteLocally(currentSeason, gameId, name, result, {
-      name: subName,
-      gender,
-    });
-    settleRosterChange(changeToken, true);
-    toast(`已完成請假，由 ${subName} 代打`, "good");
-    refreshSeasonQuietly();
-  } catch (e) {
-    settleRosterChange(changeToken, false);
-    toast("請假並指定代打失敗：" + e.message);
-  }
+    let changeToken = null;
+    try {
+      changeToken = markGameDetailChange(document.getElementById("game-detail"), "absent", [name]);
+      repaintGame();
+      const result = await postJson(API_BASE, "/absences", {
+        player_name: name,
+        game_id: gameId,
+        substitute: { player_name: subName, gender },
+      });
+      applyAbsenceWithSubstituteLocally(currentSeason, gameId, name, result, {
+        name: subName,
+        gender,
+      });
+      settleRosterChange(changeToken, true);
+      toast(`已完成請假，由 ${subName} 代打`, "good");
+      refreshSeasonQuietly();
+    } catch (e) {
+      settleRosterChange(changeToken, false);
+      toast(`請假並指定代打失敗：${e.message}`);
+    }
   });
 }
 
@@ -916,11 +908,9 @@ async function cancelAbsence(absenceId, btn) {
           (a) => a.id !== absenceId && !(a.id === -1 && a.player_name === name)
         );
       }
-      changeToken = markGameDetailChange(
-        document.getElementById("game-detail"),
-        "attending",
-        [name]
-      );
+      changeToken = markGameDetailChange(document.getElementById("game-detail"), "attending", [
+        name,
+      ]);
     },
     async () => {
       // Resolved here rather than at tap time: if 請假 is still in flight,
@@ -946,7 +936,8 @@ async function cancelAbsence(absenceId, btn) {
   if (
     needsRefreshAfter(result) ||
     Boolean(releasedName) !== Boolean(result && result.released_player_id)
-  ) refreshSeasonQuietly();
+  )
+    refreshSeasonQuietly();
 }
 
 /** Re-reads the season in the background to catch what the optimistic
@@ -1047,9 +1038,6 @@ function myActions(season, game) {
   return { status: "", actions: bring };
 }
 
-
-
-
 /* The signup sheet: its own sheet, because anything below an 18-name
  * roster is hidden. How full the game is, who is coming, and what it
  * costs, on one screen.
@@ -1079,11 +1067,13 @@ function describeGameWhen(season, game) {
   // This night's own time and venue when it has them; see gameStartTime.
   const startsAt = gameStartTime(season, game);
   const where = gameLocation(season, game);
-  const time = startsAt ? " " + startsAt.slice(0, 5) : "";
-  return `${d.month}/${d.day}（${d.weekday.slice(-1)}）${time}${where ? " · " + where : ""}`;
+  const time = startsAt ? ` ${startsAt.slice(0, 5)}` : "";
+  return `${d.month}/${d.day}（${d.weekday.slice(-1)}）${time}${where ? ` · ${where}` : ""}`;
 }
 
-function closeSignup() { document.getElementById("signup-backdrop").hidden = true; }
+function closeSignup() {
+  document.getElementById("signup-backdrop").hidden = true;
+}
 
 /** Who is already on this game, including members not on leave; nobody may
  * be added twice.
@@ -1133,7 +1123,7 @@ function renderSignup() {
   document.getElementById("su-cap").textContent = currentSeason.capacity;
   document.getElementById("su-note").textContent =
     waiting > 0 ? `${waiting} 位排候補` : `${slots - confirmed} 位空位`;
-  const pct = (n) => (n / currentSeason.capacity) * 100 + "%";
+  const pct = (n) => `${(n / currentSeason.capacity) * 100}%`;
   document.getElementById("su-bar-now").style.width = pct(playing);
   document.getElementById("su-bar-add").style.width = pct(confirmed);
   document.getElementById("su-bar-over").style.width = pct(waiting);
@@ -1170,7 +1160,7 @@ function renderSignup() {
     amount.textContent = "—";
     breakdown.textContent = `候補 ${waiting} 位・遞補上才收，每位 $${share}`;
   } else {
-    amount.textContent = "$" + confirmed * share;
+    amount.textContent = `$${confirmed * share}`;
     breakdown.textContent = waiting
       ? `${confirmed} 位 × $${share}；候補 ${waiting} 位遞補上才收`
       : `${confirmed} 位 × $${share}`;
@@ -1351,7 +1341,7 @@ function paintBalance() {
     <span class="bc-value">${
       n === 0 ? "已結清" : n > 0 ? `餘額 +$${n}` : `應繳 $${Math.abs(n)}`
     }<span class="bc-chev">›</span></span>`;
-  chip.className = "balance-chip " + (n === 0 ? "even" : n > 0 ? "owed" : "owe");
+  chip.className = `balance-chip ${n === 0 ? "even" : n > 0 ? "owed" : "owe"}`;
   chip.hidden = false;
 }
 
@@ -1372,7 +1362,7 @@ function openLedger() {
 
   // Up to the season on screen — never a season booked for later.
   const n = ledgerUpTo(myLedger, currentSeason).total;
-  total.className = "lg-total " + (n === 0 ? "even" : n > 0 ? "owed" : "owe");
+  total.className = `lg-total ${n === 0 ? "even" : n > 0 ? "owed" : "owe"}`;
   total.innerHTML =
     `<span>${n === 0 ? "目前已結清" : n > 0 ? "應退給你" : "你應繳"}</span>` +
     `<strong>$${Math.abs(n)}</strong>`;
@@ -1424,13 +1414,12 @@ function renderRefundEstimate() {
         ? `${covered.length} 場請假有人遞補，結算後才入帳。補的人取消就會取消退費。`
         : "請假且有人遞補才退費，結算後入帳。"
     }</span></span>` +
-    `<span class="est-amt${amount > 0 ? "" : " none"}">${
-      amount > 0 ? `+$${amount}` : "$0"
-    }</span>`;
+    `<span class="est-amt${amount > 0 ? "" : " none"}">${amount > 0 ? `+$${amount}` : "$0"}</span>`;
 }
 
-
-function closeLedger() { document.getElementById("ledger-backdrop").hidden = true; }
+function closeLedger() {
+  document.getElementById("ledger-backdrop").hidden = true;
+}
 /** Repaints everything showing the selected game, the calendar's dot
  * included.
  */
@@ -1491,11 +1480,7 @@ async function recordAbsence(gameId, btn) {
         covered_by: null,
         filled_by: promotedName,
       });
-      changeToken = markGameDetailChange(
-        document.getElementById("game-detail"),
-        "absent",
-        [name]
-      );
+      changeToken = markGameDetailChange(document.getElementById("game-detail"), "absent", [name]);
     },
     async () => {
       const created = await postJson(API_BASE, "/absences", {
@@ -1532,9 +1517,9 @@ async function recordAbsence(gameId, btn) {
   if (
     needsRefreshAfter(result) ||
     Boolean(promotedName) !== Boolean(result && result.promoted_from_waitlist)
-  ) refreshSeasonQuietly();
+  )
+    refreshSeasonQuietly();
 }
-
 
 /** Leaves the queue, through /waitlist/{id}/cancel. */
 async function leaveWaitlist(entryId, btn) {
@@ -1545,11 +1530,7 @@ async function leaveWaitlist(entryId, btn) {
       for (const game of season.games) {
         game.waitlist_entries = game.waitlist_entries.filter((w) => w.id !== entryId);
       }
-      changeToken = markGameDetailChange(
-        document.getElementById("game-detail"),
-        "queued",
-        []
-      );
+      changeToken = markGameDetailChange(document.getElementById("game-detail"), "queued", []);
     },
     () => postJson(API_BASE, `/waitlist/${entryId}/cancel`, {}),
     "取消候補失敗："
@@ -1559,7 +1540,7 @@ async function leaveWaitlist(entryId, btn) {
 }
 
 async function cancelDropIn(dropInId, btn) {
-  if (dropInId < 0) return;  // still saving; the real id isn't known yet
+  if (dropInId < 0) return; // still saving; the real id isn't known yet
   const game = currentSeason.games.find((item) =>
     item.confirmed_drop_ins.some((dropIn) => dropIn.id === dropInId)
   );
@@ -1569,11 +1550,7 @@ async function cancelDropIn(dropInId, btn) {
   const result = await optimistically(
     (season) => {
       removeDropInLocally(season, dropInId);
-      changeToken = markGameDetailChange(
-        document.getElementById("game-detail"),
-        "attending",
-        []
-      );
+      changeToken = markGameDetailChange(document.getElementById("game-detail"), "attending", []);
     },
     () => postJson(API_BASE, `/drop-ins/${dropInId}/cancel`, {}),
     "取消失敗：",

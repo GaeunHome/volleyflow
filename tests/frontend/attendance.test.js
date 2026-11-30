@@ -149,7 +149,7 @@ test("names are escaped — they come from LINE profiles", () => {
   const { season, game } = fixture();
   season.members.push({
     id: 5,
-    name: '<img src=x onerror=alert(1)>',
+    name: "<img src=x onerror=alert(1)>",
     gender: null,
     linked: true,
   });
@@ -260,8 +260,13 @@ test("a group with nobody in it still gets a tab, showing zero", () => {
   const { season } = fixture();
   const el = makeElement();
   const quiet = {
-    id: 1, date: "2026-10-06", status: "scheduled", locked: false,
-    absences: [], confirmed_drop_ins: [], waitlist_entries: [],
+    id: 1,
+    date: "2026-10-06",
+    status: "scheduled",
+    locked: false,
+    absences: [],
+    confirmed_drop_ins: [],
+    waitlist_entries: [],
   };
 
   renderGameDetail(el, season, quiet, { viewerName: "周安" });
@@ -348,7 +353,10 @@ test("a roster movement points to its destination without switching tabs", () =>
 
   assert.equal(el.dataset.gdActiveTab, "attending", "the reader stays on the chosen group");
   assert.match(el.innerHTML, /gd-tab just-changed roster-change-pending/);
-  assert.match(el.innerHTML, /att-row absent just-changed roster-change-pending roster-row-entering/);
+  assert.match(
+    el.innerHTML,
+    /att-row absent just-changed roster-change-pending roster-row-entering/
+  );
 
   renderGameDetail(el, season, game, { viewerName: "周安" });
   assert.doesNotMatch(el.innerHTML, /just-changed/, "the cue is consumed after one render");
@@ -404,7 +412,10 @@ test("a manual promotion swaps the two rows locally without overfilling", () => 
     game.confirmed_drop_ins.map((item) => item.player_name),
     ["Jason", "芷若"]
   );
-  assert.deepEqual(game.waitlist_entries.map((item) => item.player_name), ["Momo"]);
+  assert.deepEqual(
+    game.waitlist_entries.map((item) => item.player_name),
+    ["Momo"]
+  );
 });
 
 test("an automatic promotion fills a cancelled signup without a blank roster", () => {
@@ -461,9 +472,7 @@ test("somebody who signed themselves up is 臨打, not anybody's 代打", () => 
   game.confirmed_drop_ins = [
     { id: 200, player_id: 9, player_name: "Momo", gender: "male", covering: null, linked: false },
   ];
-  game.absences = [
-    { id: 100, player_name: "林書妤", covered_by: null, filled_by: "Momo" },
-  ];
+  game.absences = [{ id: 100, player_name: "林書妤", covered_by: null, filled_by: "Momo" }];
   const el = makeElement();
 
   renderGameDetail(el, season, game, { viewerName: "周安" });
@@ -541,8 +550,7 @@ test("a tap is never swallowed while an earlier change is in flight", () => {
   const tap = () =>
     el.onclick({
       target: {
-        closest: (s) =>
-          s === "[data-mark-absent]" ? { dataset: { markAbsent: "阿Joy" } } : null,
+        closest: (s) => (s === "[data-mark-absent]" ? { dataset: { markAbsent: "阿Joy" } } : null),
       },
     });
 

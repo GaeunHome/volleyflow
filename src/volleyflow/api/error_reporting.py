@@ -8,6 +8,7 @@ import os
 import traceback
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from starlette.concurrency import run_in_threadpool
@@ -34,7 +35,7 @@ def _where(exc: BaseException) -> str:
         frame = tb.tb_frame
         name = frame.f_globals.get("__name__", "")
         if name.startswith("volleyflow.") and not name.endswith("error_reporting"):
-            here = f"{os.path.basename(frame.f_code.co_filename)}:{tb.tb_lineno}"
+            here = f"{Path(frame.f_code.co_filename).name}:{tb.tb_lineno}"
             here += f" in {frame.f_code.co_name}"
         tb = tb.tb_next
     return here or "(unknown location)"

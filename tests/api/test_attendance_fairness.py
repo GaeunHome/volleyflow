@@ -196,7 +196,8 @@ def test_replacing_a_substitute_returns_the_replaced_one_to_the_queue(
     assert [w["player_name"] for w in game["waitlist_entries"]] == ["第一位"], (
         "the one replaced goes back to waiting, not away"
     )
-    assert first["status"] == "waitlisted" and second["status"] == "waitlisted"
+    assert first["status"] == "waitlisted"
+    assert second["status"] == "waitlisted"
 
 
 def test_swapping_substitutes_repeatedly_keeps_everyone_accounted_for(
@@ -216,7 +217,7 @@ def test_swapping_substitutes_repeatedly_keeps_everyone_accounted_for(
         "/absences", json={"player_name": "Alice", "game_id": game_id}
     ).json()
 
-    for n in names + ["甲", "丙"]:
+    for n in [*names, "甲", "丙"]:
         client.put(f"/absences/{absence['id']}/substitute", json={"player_name": n})
 
     game = _game(client, season)

@@ -51,7 +51,8 @@ async function open(browser, page_name, who) {
     { timeout: 25000 }
   );
   await page.evaluate(() => {
-    const g = currentSeason.games.find((x) => !describeDate(x.date).isPast) || currentSeason.games[0];
+    const g =
+      currentSeason.games.find((x) => !describeDate(x.date).isPast) || currentSeason.games[0];
     selectGame(g.id);
     openGameSheet();
   });
@@ -78,19 +79,26 @@ async function hammer(page, selectors, rounds) {
   const browser = await chromium.launch({ channel: "msedge" });
   let failed = 0;
   const report = (label, problems) => {
-    console.log((problems.length ? "FAIL " : "ok   ") + label +
-      (problems.length ? " — " + problems.join("、") : ""));
+    console.log(
+      (problems.length ? "FAIL " : "ok   ") +
+        label +
+        (problems.length ? ` — ${problems.join("、")}` : "")
+    );
     if (problems.length) failed += 1;
   };
 
   // 1. One person, tapping much faster than the server answers.
   const solo = await open(browser, "organizer.html", "周恆");
-  await hammer(solo.page, [
-    "#game-detail [data-mark-absent]",
-    '#game-detail [data-gd-tab="absent"]',
-    "#game-detail [data-undo-absence]",
-    '#game-detail [data-gd-tab="attending"]',
-  ], 6);
+  await hammer(
+    solo.page,
+    [
+      "#game-detail [data-mark-absent]",
+      '#game-detail [data-gd-tab="absent"]',
+      "#game-detail [data-undo-absence]",
+      '#game-detail [data-gd-tab="attending"]',
+    ],
+    6
+  );
   await solo.page.waitForTimeout(3500);
   const soloState = await solo.page.evaluate(INVARIANTS);
   report("一個人狂點請假／取消請假", soloState.problems.concat(solo.errors));
@@ -137,15 +145,20 @@ async function hammer(page, selectors, rounds) {
   // scripts/seed_dev.py.
   const member = await open(browser, "member.html", "阿凱");
   await Promise.all([
-    hammer(organizer.page, [
-      "#game-detail [data-mark-absent]",
-      "#game-detail [data-remove-drop-in]",
-    ], 5),
-    hammer(member.page, [
-      "#hero-wrap .hact",
-      '#game-detail [data-gd-tab="queued"]',
-      '#game-detail [data-gd-tab="attending"]',
-    ], 5),
+    hammer(
+      organizer.page,
+      ["#game-detail [data-mark-absent]", "#game-detail [data-remove-drop-in]"],
+      5
+    ),
+    hammer(
+      member.page,
+      [
+        "#hero-wrap .hact",
+        '#game-detail [data-gd-tab="queued"]',
+        '#game-detail [data-gd-tab="attending"]',
+      ],
+      5
+    ),
   ]);
   await organizer.page.waitForTimeout(4000);
   await organizer.page.reload({ waitUntil: "networkidle" });
@@ -155,14 +168,17 @@ async function hammer(page, selectors, rounds) {
     { timeout: 25000 }
   );
   await organizer.page.evaluate(() => {
-    const g = currentSeason.games.find((x) => !describeDate(x.date).isPast) || currentSeason.games[0];
+    const g =
+      currentSeason.games.find((x) => !describeDate(x.date).isPast) || currentSeason.games[0];
     selectGame(g.id);
     openGameSheet();
   });
   await organizer.page.waitForTimeout(900);
   const shared = await organizer.page.evaluate(INVARIANTS);
   report("兩個人同時操作同一場", shared.problems.concat(organizer.errors, member.errors));
-  console.log(`     場上 ${shared.playing.length}/${shared.capacity} 人・候補 ${shared.queued.length} 人`);
+  console.log(
+    `     場上 ${shared.playing.length}/${shared.capacity} 人・候補 ${shared.queued.length} 人`
+  );
 
   // 4. A burst of 已收 on the money screen. Same failure as 2, on a page
   // that had its own, unqueued copy of the write path: five taps sent
@@ -201,10 +217,9 @@ async function hammer(page, selectors, rounds) {
     "連續按「已收」之後不會有已收的列又變回未收",
     owingAtStart < 2
       ? ["這一季沒有足夠的未收款項，這項沒有測到"]
-      : (wentBackwards
-          ? [`${wentBackwards} 次倒退：${seen.slice(0, 30).join(",")}`]
-          : []
-        ).concat(moneyErrors)
+      : (wentBackwards ? [`${wentBackwards} 次倒退：${seen.slice(0, 30).join(",")}`] : []).concat(
+          moneyErrors
+        )
   );
   console.log(`     未收 ${owingAtStart} -> ${seen[seen.length - 1]} 列`);
 

@@ -39,7 +39,7 @@ function report(name, problems) {
 (async () => {
   const clubs = await (await fetch(`${API}/clubs`, { headers: auth })).json();
   if (!Array.isArray(clubs) || clubs.length < 2) {
-    console.log("FAIL 這個檢查需要兩個以上的球隊，目前只有 " + (clubs.length || 0) + " 個。");
+    console.log(`FAIL 這個檢查需要兩個以上的球隊，目前只有 ${clubs.length || 0} 個。`);
     process.exit(1);
   }
 
@@ -155,10 +155,7 @@ function report(name, problems) {
     // first, so this gets a context of its own.
     const organised = clubs.find((c) => c.role === "organizer") || clubs[0];
     ctx = await browser.newContext({ viewport: { width: 390, height: 900 } });
-    await ctx.addInitScript(
-      (id) => localStorage.setItem("vf_club", String(id)),
-      organised.id
-    );
+    await ctx.addInitScript((id) => localStorage.setItem("vf_club", String(id)), organised.id);
     page = await ctx.newPage();
     page.on("pageerror", (e) => errors.push(`JS: ${String(e).slice(0, 140)}`));
     await page.goto(`${BASE}/member.html?as=${encodeURIComponent(WHO)}&pick=1`);
@@ -194,13 +191,18 @@ function report(name, problems) {
     const chipMatchesLedger = (p) =>
       p.evaluate(async () => {
         await new Promise((r) => setTimeout(r, 2500));
-        const res = await fetch(`${apiBase()}/clubs/${currentClubId()}/players/${myPlayerId}/ledger`, {
-          headers: authHeader(),
-        });
+        const res = await fetch(
+          `${apiBase()}/clubs/${currentClubId()}/players/${myPlayerId}/ledger`,
+          {
+            headers: authHeader(),
+          }
+        );
         const n = ledgerUpTo(await res.json(), currentSeason).total;
         const want = n === 0 ? "已結清" : n > 0 ? `餘額 +$${n}` : `應繳 $${Math.abs(n)}`;
         const chip = document.getElementById("balance-chip");
-        const got = chip.hidden ? "（沒有顯示）" : chip.querySelector(".bc-value").textContent.replace("›", "").trim();
+        const got = chip.hidden
+          ? "（沒有顯示）"
+          : chip.querySelector(".bc-value").textContent.replace("›", "").trim();
         return got === want ? [] : [`帳務顯示「${got}」，這一隊的帳是「${want}」`];
       });
     for (const [label, remembered, chosen] of [

@@ -449,7 +449,8 @@ def test_a_long_waiting_list_names_the_first_eight_and_counts_the_rest(
 
     lines = sent_messages[0][1].splitlines()
     assert "待核准：10 人" in lines
-    assert "新人8" in lines and "新人9" not in lines
+    assert "新人8" in lines
+    assert "新人9" not in lines
     assert "（另 2 人）" in lines
 
 

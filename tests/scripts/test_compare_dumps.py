@@ -68,7 +68,8 @@ def test_main_prints_table_names_but_no_values_or_counts(
     assert status == 1
     assert "players: DIFFERENT" in out
     assert "Sample Member" not in out
-    assert "3" not in out and "2" not in out
+    assert "3" not in out
+    assert "2" not in out
 
 
 def test_main_returns_zero_when_every_table_matches(tmp_path: Path) -> None:

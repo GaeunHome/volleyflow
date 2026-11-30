@@ -43,10 +43,7 @@ function totalFor(clubs) {
 }
 
 test("owing in two clubs adds up to what is owed, and says how many", () => {
-  const out = totalFor([
-    club({ id: 1, balance: "-2845" }),
-    club({ id: 2, balance: "-345" }),
-  ]);
+  const out = totalFor([club({ id: 1, balance: "-2845" }), club({ id: 2, balance: "-345" })]);
 
   assert.equal(out.hidden, false);
   assert.match(out.html, /\$3190/);

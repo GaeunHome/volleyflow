@@ -33,9 +33,7 @@ test("a plain member sees the fee and nothing else", () => {
   const rows = rowsFor({
     balance: -3055,
     games: [game({}), game({ id: 2 })],
-    entries: [
-      { entry_type: "season_fee_charged", amount: "-3055", season_id: 1 },
-    ],
+    entries: [{ entry_type: "season_fee_charged", amount: "-3055", season_id: 1 }],
   });
 
   assert.deepEqual(
@@ -116,7 +114,11 @@ test("a season booked for later is left out, not called 上季", () => {
   const rows = page.summaryRows(ledger, season, "周安");
 
   assert.equal(page.ledgerUpTo(ledger, season).total, -3055, "the headline");
-  assert.equal(rows.reduce((t, r) => t + r.amount, 0), -3055, "the lines agree with it");
+  assert.equal(
+    rows.reduce((t, r) => t + r.amount, 0),
+    -3055,
+    "the lines agree with it"
+  );
   assert.equal(rows.filter((r) => /上季|其他/.test(r.label)).length, 0);
 });
 
@@ -148,7 +150,10 @@ test("the lines always add up to the balance", () => {
     ],
   });
 
-  assert.equal(rows.reduce((t, r) => t + r.amount, 0), -1000);
+  assert.equal(
+    rows.reduce((t, r) => t + r.amount, 0),
+    -1000
+  );
 });
 
 test("an unknown entry type surfaces rather than vanishing", () => {
@@ -162,10 +167,16 @@ test("an unknown entry type surfaces rather than vanishing", () => {
   });
 
   assert.equal(rows.find((r) => r.label === "其他").amount, -200);
-  assert.equal(rows.reduce((t, r) => t + r.amount, 0), -500);
+  assert.equal(
+    rows.reduce((t, r) => t + r.amount, 0),
+    -500
+  );
 });
 
 test("someone with nothing charged yet is told so, not shown a blank", () => {
   const rows = rowsFor({ balance: 0, games: [game({})], entries: [] });
-  assert.deepEqual(rows.map((r) => r.label), ["尚無任何費用"]);
+  assert.deepEqual(
+    rows.map((r) => r.label),
+    ["尚無任何費用"]
+  );
 });

@@ -31,6 +31,11 @@ jobs:
       - name: Import boundaries
         run: uv run lint-imports
 
+      # Lint and format check for the frontend's JavaScript and CSS. Pinned,
+      # and fetched on demand: the frontend has no package.json to hold it.
+      - name: Frontend lint and format
+        run: npx --yes @biomejs/biome@2.6.7 ci .
+
       - name: Test
         run: uv run pytest --cov --cov-report=term-missing
 

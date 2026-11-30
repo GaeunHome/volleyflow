@@ -72,7 +72,7 @@ def main() -> int:
     print(f"\nbacking up to {backup} ...")
     try:
         dump(backup)
-    except Exception as e:  # noqa: BLE001 — the message matters, not the type
+    except Exception as e:
         print(f"Backup failed, so nothing was deleted: {e}", file=sys.stderr)
         return 1
     print(f"  {backup.stat().st_size:,} bytes")

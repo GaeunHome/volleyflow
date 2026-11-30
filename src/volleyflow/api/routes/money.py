@@ -285,10 +285,10 @@ def _who_brought(db: Session, club_id: int) -> dict[int, str]:
     cash. The roster shows the same thing
     (DropInDetailOut.brought_by_name).
     """
-    Bringer = aliased(PlayerRow)
+    bringer = aliased(PlayerRow)
     rows = (
-        db.query(DropInRow.player_id, Bringer.name)
-        .join(Bringer, Bringer.id == DropInRow.brought_by_player_id)
+        db.query(DropInRow.player_id, bringer.name)
+        .join(bringer, bringer.id == DropInRow.brought_by_player_id)
         .join(GameRow, GameRow.id == DropInRow.game_id)
         .join(SeasonRow, SeasonRow.id == GameRow.season_id)
         .filter(SeasonRow.club_id == club_id, DropInRow.playing())

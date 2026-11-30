@@ -44,7 +44,7 @@ from volleyflow.schedule import GameStatus
 
 
 @pytest.fixture
-def _use_sqlite(sqlite_engine: Engine, monkeypatch: pytest.MonkeyPatch) -> Engine:
+def sqlite_db(sqlite_engine: Engine, monkeypatch: pytest.MonkeyPatch) -> Engine:
     monkeypatch.setattr(backup_db, "get_engine", lambda: sqlite_engine)
     monkeypatch.setattr(restore_db, "get_engine", lambda: sqlite_engine)
     monkeypatch.setattr(backup_db, "database_url", lambda: "sqlite:///:memory:")
@@ -127,16 +127,16 @@ def _counts(session: Session) -> dict[str, int]:
 
 
 def test_a_full_dump_and_restore_round_trip_is_lossless(
-    _use_sqlite: Engine, tmp_path: Path
+    sqlite_db: Engine, tmp_path: Path
 ) -> None:
-    with Session(_use_sqlite) as session:
+    with Session(sqlite_db) as session:
         _seed(session)
         before = _counts(session)
 
     dump_path = tmp_path / "backup.json"
     backup_db.dump(dump_path)
 
-    with Session(_use_sqlite) as session:
+    with Session(sqlite_db) as session:
         # The simulated disaster: everything gone.
         for row in session.query(LedgerEntryRow).all():
             session.delete(row)
@@ -145,7 +145,7 @@ def test_a_full_dump_and_restore_round_trip_is_lossless(
 
     restore_db.restore(dump_path)
 
-    with Session(_use_sqlite) as session:
+    with Session(sqlite_db) as session:
         after = _counts(session)
         assert after == before
         entry = session.get(LedgerEntryRow, 1)
@@ -161,10 +161,10 @@ def test_a_full_dump_and_restore_round_trip_is_lossless(
         assert absence.recorded_at == datetime(2026, 8, 17, 9), "datetime survives"
 
 
-def test_dump_is_readable_plain_json(_use_sqlite: Engine, tmp_path: Path) -> None:
+def test_dump_is_readable_plain_json(sqlite_db: Engine, tmp_path: Path) -> None:
     # Not a pickle or anything exotic — a plain JSON file an organizer (or
     # a future script) could open and read without this project's code.
-    with Session(_use_sqlite) as session:
+    with Session(sqlite_db) as session:
         _seed(session)
 
     dump_path = tmp_path / "backup.json"
@@ -179,9 +179,9 @@ def test_dump_is_readable_plain_json(_use_sqlite: Engine, tmp_path: Path) -> Non
 
 
 def test_restore_without_yes_is_a_dry_run(
-    _use_sqlite: Engine, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    sqlite_db: Engine, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    with Session(_use_sqlite) as session:
+    with Session(sqlite_db) as session:
         _seed(session)
         before = _counts(session)
 
@@ -199,29 +199,31 @@ def test_restore_without_yes_is_a_dry_run(
 
     out = capsys.readouterr().out
     assert "dry run only" in out
-    with Session(_use_sqlite) as session:
+    with Session(sqlite_db) as session:
         assert _counts(session) == before, "nothing was touched without --yes"
 
 
 def test_deletes_children_before_parents_and_restores_the_other_way(
-    _use_sqlite: Engine, tmp_path: Path
+    sqlite_db: Engine, tmp_path: Path
 ) -> None:
     # If this were the wrong order, either the delete pass or the insert
     # pass would fail a foreign key check — SQLite enforces them too once
     # PRAGMA foreign_keys is on, and even without that this proves the
     # data lands intact rather than merely not-erroring.
-    with Session(_use_sqlite) as session:
+    with Session(sqlite_db) as session:
         _seed(session)
 
     dump_path = tmp_path / "backup.json"
     backup_db.dump(dump_path)
     restore_db.restore(dump_path)
 
-    with Session(_use_sqlite) as session:
+    with Session(sqlite_db) as session:
         game = session.get(GameRow, 1)
-        assert game is not None and game.season_id == 1
+        assert game is not None
+        assert game.season_id == 1
         absence = session.get(AbsenceRow, 1)
-        assert absence is not None and absence.game_id == 1
+        assert absence is not None
+        assert absence.game_id == 1
 
 
 @pytest.mark.postgres
@@ -299,7 +301,8 @@ def test_restores_a_real_disaster_on_neon(tmp_path: Path) -> None:
             assert restored is not None
             assert restored.amount == Decimal("-100")
             undone = session.get(LedgerEntryRow, club_id + 1)
-            assert undone is not None and undone.reverses_entry_id == club_id, (
+            assert undone is not None
+            assert undone.reverses_entry_id == club_id, (
                 "the row pointing back into its own table came back, link intact"
             )
 
@@ -314,7 +317,8 @@ def test_restores_a_real_disaster_on_neon(tmp_path: Path) -> None:
             )
             session.add(fresh)
             session.commit()
-            assert fresh.id is not None and fresh.id != club_id
+            assert fresh.id is not None
+            assert fresh.id != club_id
     finally:
         with get_session() as session:
             session.query(LedgerEntryRow).filter(
@@ -345,7 +349,7 @@ def _rows_per_table(engine: Engine) -> dict[str, int]:
 
 
 def test_every_table_survives_a_round_trip_including_binary_data(
-    _use_sqlite: Engine, tmp_path: Path
+    sqlite_db: Engine, tmp_path: Path
 ) -> None:
     """`problem_reports.image` is the one binary column and JSON has no
     bytes, so the dump has to encode them; without that, a database
@@ -359,7 +363,7 @@ def test_every_table_survives_a_round_trip_including_binary_data(
     next column type nobody checked.
     """
     screenshot = bytes(range(256)) * 3  # every byte value, not just ASCII
-    with Session(_use_sqlite) as session:
+    with Session(sqlite_db) as session:
         _seed(session)
         session.add(
             DropInRow(
@@ -403,33 +407,33 @@ def test_every_table_survives_a_round_trip_including_binary_data(
             )
         )
         session.commit()
-    before = _rows_per_table(_use_sqlite)
+    before = _rows_per_table(sqlite_db)
     empty = [name for name, n in before.items() if n == 0]
     assert not empty, f"give these tables a row in this test: {empty}"
 
     dump_path = tmp_path / "backup.json"
     backup_db.dump(dump_path)
-    with _use_sqlite.begin() as conn:
+    with sqlite_db.begin() as conn:
         for table in reversed(Base.metadata.sorted_tables):
             conn.execute(table.delete())
     restore_db.restore(dump_path)
 
-    assert _rows_per_table(_use_sqlite) == before
-    with Session(_use_sqlite) as session:
+    assert _rows_per_table(sqlite_db) == before
+    with Session(sqlite_db) as session:
         report = session.get(ProblemReportRow, "shot")
         assert report is not None
         assert report.image == screenshot, "the picture comes back byte for byte"
 
 
 def test_a_dump_from_before_the_queue_joined_drop_ins_keeps_the_queue(
-    _use_sqlite: Engine, tmp_path: Path
+    sqlite_db: Engine, tmp_path: Path
 ) -> None:
     """A backup from before migration c9d1e5f2a374 (one signup table) has
     `waitlist_entries` and a drop-in's `from_waitlist_at`. Restoring
     follows today's tables, so
     without translating the old shape every queued person would be
     skipped — lost by the script whose job is to lose nothing."""
-    with Session(_use_sqlite) as session:
+    with Session(sqlite_db) as session:
         _seed(session)
     dump_path = tmp_path / "old.json"
     backup_db.dump(dump_path)
@@ -461,7 +465,7 @@ def test_a_dump_from_before_the_queue_joined_drop_ins_keeps_the_queue(
 
     restore_db.restore(dump_path)
 
-    with Session(_use_sqlite) as session:
+    with Session(sqlite_db) as session:
         rows = {r.player_id: r for r in session.query(DropInRow).all()}
         assert rows[1].status == "playing"
         assert rows[1].queued_at == datetime(2026, 8, 9, 10)

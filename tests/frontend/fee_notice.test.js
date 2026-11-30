@@ -12,9 +12,27 @@ const TODAY = "2026-10-01";
 function setup(over = {}) {
   const api = load("organizer-ledger.html");
   api.applyBalances([
-    { player_id: 1, balance: "-4230", season_total: "-4700", through_season: "-4230", season_fee_charged: "-4700" },
-    { player_id: 2, balance: "0", season_total: "0", through_season: "0", season_fee_charged: "-4700" },
-    { player_id: 3, balance: "-4700", season_total: "-4700", through_season: "-4700", season_fee_charged: "-4700" },
+    {
+      player_id: 1,
+      balance: "-4230",
+      season_total: "-4700",
+      through_season: "-4230",
+      season_fee_charged: "-4700",
+    },
+    {
+      player_id: 2,
+      balance: "0",
+      season_total: "0",
+      through_season: "0",
+      season_fee_charged: "-4700",
+    },
+    {
+      player_id: 3,
+      balance: "-4700",
+      season_total: "-4700",
+      through_season: "-4700",
+      season_fee_charged: "-4700",
+    },
   ]);
   const season = {
     id: 9,
@@ -39,7 +57,10 @@ test("only people who owe and can receive it are sent it", () => {
   const state = api.feeNoticeState(season, TODAY);
 
   assert.equal(state.kind, "ready");
-  assert.deepEqual(state.recipients.map((m) => m.name), ["Alice"]);
+  assert.deepEqual(
+    state.recipients.map((m) => m.name),
+    ["Alice"]
+  );
   assert.equal(state.withoutLine, 1, "Carol is counted so she can be told in person");
 });
 

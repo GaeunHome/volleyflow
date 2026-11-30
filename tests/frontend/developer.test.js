@@ -49,9 +49,7 @@ test("every action the server records has a sentence of its own", () => {
   assert.ok(actions.length >= 30, `only ${actions.length} actions read`);
 
   for (const action of actions) {
-    const sentence = activitySentence(
-      event({ action, amount: "100", detail: "2026-10-14" })
-    );
+    const sentence = activitySentence(event({ action, amount: "100", detail: "2026-10-14" }));
     assert.doesNotMatch(sentence, /執行/, `${action} has no sentence`);
   }
 });
@@ -143,8 +141,14 @@ test("a club with nothing on its books is folded away by default", () => {
 
   assert.ok(isEmptyClub(unused));
   assert.ok(!isEmptyClub(used));
-  assert.deepEqual(visibleClubs([used, unused], "", false).map((c) => c.id), [1]);
-  assert.deepEqual(visibleClubs([used, unused], "", true).map((c) => c.id), [1, 2]);
+  assert.deepEqual(
+    visibleClubs([used, unused], "", false).map((c) => c.id),
+    [1]
+  );
+  assert.deepEqual(
+    visibleClubs([used, unused], "", true).map((c) => c.id),
+    [1, 2]
+  );
 });
 
 test("a season with nobody on it does not make a club in use", () => {
@@ -158,27 +162,33 @@ test("a season with nobody on it does not make a club in use", () => {
 test("a search finds a folded-away club too", () => {
   const unused = club({ id: 2, name: "測試球隊", seasons: 0, last_activity: null });
 
-  assert.deepEqual(visibleClubs([club(), unused], "測試", false).map((c) => c.id), [2]);
+  assert.deepEqual(
+    visibleClubs([club(), unused], "測試", false).map((c) => c.id),
+    [2]
+  );
 });
 
 test("a search matches an organizer's name", () => {
   const other = club({ id: 3, name: "週四排球", organizers: ["管理員丙"] });
 
-  assert.deepEqual(visibleClubs([club(), other], "丙", false).map((c) => c.id), [3]);
+  assert.deepEqual(
+    visibleClubs([club(), other], "丙", false).map((c) => c.id),
+    [3]
+  );
 });
 
 test("clubs used most recently come first", () => {
   const older = club({ id: 1, last_activity: "2026-09-01T12:00:00" });
   const newer = club({ id: 2, last_activity: "2026-10-21T12:00:00" });
 
-  assert.deepEqual(visibleClubs([older, newer], "", false).map((c) => c.id), [2, 1]);
+  assert.deepEqual(
+    visibleClubs([older, newer], "", false).map((c) => c.id),
+    [2, 1]
+  );
 });
 
 test("an error's location reads as file, line and function", () => {
-  assert.equal(
-    locationLabel("seasons.py:2173 in add_member"),
-    "seasons.py 第 2173 行・add_member"
-  );
+  assert.equal(locationLabel("seasons.py:2173 in add_member"), "seasons.py 第 2173 行・add_member");
   assert.equal(locationLabel("(unknown location)"), "(unknown location)");
 });
 

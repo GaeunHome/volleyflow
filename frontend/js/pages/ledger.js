@@ -57,8 +57,7 @@ function renderOwedTotal(clubs) {
   const total = owing.reduce((t, c) => t + owes(c), 0);
   box.className = "lg-total owe";
   box.innerHTML =
-    `<span>全部應繳（${owing.length} 隊）</span>` +
-    `<strong>$${Math.abs(total)}</strong>`;
+    `<span>全部應繳（${owing.length} 隊）</span>` + `<strong>$${Math.abs(total)}</strong>`;
   box.hidden = false;
 }
 
@@ -90,8 +89,7 @@ async function renderClubs() {
         myClubs = clubs;
         document.getElementById("clubs-label").textContent = `我的球隊 ${clubs.length} 個`;
         list.innerHTML =
-          clubs.map(clubRowHtml).join("") ||
-          '<div class="empty">尚未加入任何球隊</div>';
+          clubs.map(clubRowHtml).join("") || '<div class="empty">尚未加入任何球隊</div>';
         renderOwedTotal(clubs);
         if (openOnlyClub && clubs.length === 1) {
           openOnlyClub = false;
@@ -141,7 +139,7 @@ async function openDetail(clubId) {
 
     // Up to that season; see ledgerUpTo.
     const n = ledgerUpTo(ledger, season).total;
-    total.className = "lg-total " + (n === 0 ? "even" : n > 0 ? "owed" : "owe");
+    total.className = `lg-total ${n === 0 ? "even" : n > 0 ? "owed" : "owe"}`;
     total.innerHTML =
       `<span>${n === 0 ? "目前已結清" : n > 0 ? "應退給你" : "你應繳"}</span>` +
       `<strong>$${Math.abs(n)}</strong>`;
@@ -173,7 +171,7 @@ function goToClub(clubId) {
   rememberId(CLUB_STORAGE_KEY, String(clubId));
   // ?club= tells member.html a club was just chosen, so it does not ask
   // again.
-  location.href = "member.html?club=" + encodeURIComponent(clubId);
+  location.href = `member.html?club=${encodeURIComponent(clubId)}`;
 }
 
 function closeDetail() {

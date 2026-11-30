@@ -49,9 +49,8 @@ function setRosterChangeSurfacePhase(container, phase, token) {
 function markGameDetailChange(container, tab, names, token) {
   if (!container || !TAB_ORDER.some((item) => item.key === tab)) return;
   const active = _activeGameDetailChanges.get(container);
-  const changeToken = token && active && active.token === token
-    ? token
-    : ++_gameDetailChangeSequence;
+  const changeToken =
+    token && active && active.token === token ? token : ++_gameDetailChangeSequence;
   const change = {
     token: changeToken,
     tab,
@@ -215,13 +214,7 @@ function removeDropInLocally(season, dropInId) {
  * new signup and, on a full court, who went back to the queue. A quiet
  * refresh may follow to recover details the response does not include.
  */
-function applySubstituteLocally(
-  season,
-  gameId,
-  absenceId,
-  result,
-  { name, gender }
-) {
+function applySubstituteLocally(season, gameId, absenceId, result, { name, gender }) {
   const game = season.games.find((item) => item.id === gameId);
   if (!game) return { displacedName: null };
   const absence = game.absences.find((item) => item.id === absenceId);
@@ -237,9 +230,7 @@ function applySubstituteLocally(
       (dropIn) => dropIn.player_id === result.displaced_player_id
     );
     if (displaced) {
-      game.confirmed_drop_ins = game.confirmed_drop_ins.filter(
-        (dropIn) => dropIn !== displaced
-      );
+      game.confirmed_drop_ins = game.confirmed_drop_ins.filter((dropIn) => dropIn !== displaced);
       game.waitlist_entries.unshift({
         id: -1,
         player_id: displaced.player_id,
@@ -251,8 +242,7 @@ function applySubstituteLocally(
   }
 
   const queued = game.waitlist_entries.find(
-    (entry) =>
-      (result && entry.player_id === result.player_id) || entry.player_name === name
+    (entry) => (result && entry.player_id === result.player_id) || entry.player_name === name
   );
   game.waitlist_entries = game.waitlist_entries.filter((entry) => entry !== queued);
   game.confirmed_drop_ins.push({
@@ -365,7 +355,10 @@ function pickGroupsHtml(candidates, attrs) {
   for (const c of candidates) {
     const name = c.group || "";
     let group = groups.find((g) => g.name === name);
-    if (!group) groups.push((group = { name, rows: [] }));
+    if (!group) {
+      group = { name, rows: [] };
+      groups.push(group);
+    }
     group.rows.push(c);
   }
   return groups
@@ -526,9 +519,7 @@ function renderGameDetail(container, season, game, options) {
   // its controls are removed rather than offered and refused.
   const closed = !!season.settled_at;
   const opts = closed
-    ? Object.fromEntries(
-        Object.entries(given).filter(([key]) => !GAME_SHEET_ACTIONS.includes(key))
-      )
+    ? Object.fromEntries(Object.entries(given).filter(([key]) => !GAME_SHEET_ACTIONS.includes(key)))
     : given;
   const extraHtml = opts.extraHtml || "";
   const clubMembers = opts.clubMembers || [];
@@ -681,8 +672,10 @@ function renderGameDetail(container, season, game, options) {
     // person's own name (att-who) may be truncated, so a long name cannot
     // hide the note.
     return `
-      <div class="att-row${tone ? " " + tone : ""}${acts ? " has-acts" : ""}${
-        changed ? ` just-changed roster-change-${changed}${changed === "pending" ? " roster-row-entering" : ""}` : ""
+      <div class="att-row${tone ? ` ${tone}` : ""}${acts ? " has-acts" : ""}${
+        changed
+          ? ` just-changed roster-change-${changed}${changed === "pending" ? " roster-row-entering" : ""}`
+          : ""
       }"${acts ? " data-row-acts" : ""}>
         <span class="att-num">${num}</span>
         ${avatarHtml(name, person && person.avatar_url)}
@@ -722,13 +715,13 @@ function renderGameDetail(container, season, game, options) {
       tone: "",
       note: "",
       changed:
-        change && change.tab === "attending" && change.names.has(m.name)
-          ? change.phase
-          : false,
+        change && change.tab === "attending" && change.names.has(m.name) ? change.phase : false,
       // 指定代打 on somebody still playing is taking leave with a substitute
       // named.
       actions: mayLeave
-        ? [{ label: "請假", tone: "danger", attrs: `data-mark-absent="${escapeHtml(m.name)}"` }].concat(
+        ? [
+            { label: "請假", tone: "danger", attrs: `data-mark-absent="${escapeHtml(m.name)}"` },
+          ].concat(
             offerAbsentWithSub
               ? [{ label: "指定代打", attrs: `data-absent-with-sub="${escapeHtml(m.name)}"` }]
               : []
@@ -796,10 +789,18 @@ function renderGameDetail(container, season, game, options) {
         attrs: `data-toggle-sub="${absence.id}"`,
       });
     } else if (offerCancel) {
-      actions.push({ label: "取消代打", tone: "danger", attrs: `data-cancel-sub="${covering.id}"` });
+      actions.push({
+        label: "取消代打",
+        tone: "danger",
+        attrs: `data-cancel-sub="${covering.id}"`,
+      });
     }
     if (opts.onCancelAbsence && allowed && !frozen) {
-      actions.push({ label: "取消請假", tone: "quiet", attrs: `data-undo-absence="${absence.id}"` });
+      actions.push({
+        label: "取消請假",
+        tone: "quiet",
+        attrs: `data-undo-absence="${absence.id}"`,
+      });
     }
 
     absentRows.push(
@@ -858,31 +859,32 @@ function renderGameDetail(container, season, game, options) {
 
   // Same row as everything else; see rosterRow.
   const waitlistRows = game.waitlist_entries
-    .map((w, i) =>
-      rosterRow({
-        num: i + 1,
-        person: w,
-        name: w.player_name + (viewerName && w.player_name === viewerName ? "（你）" : ""),
-        tone: "queued" + (viewerName && w.player_name === viewerName ? " me" : ""),
-        changed:
-          change && change.tab === "queued" && change.names.has(w.player_name)
-            ? change.phase
-            : false,
-        // The tab already says they are queued; only who brought them is
-        // added.
-        note: w.brought_by_name
-          ? `<span class="att-note by">${escapeHtml(w.brought_by_name)} 報名</span>`
-          : "",
-        // 遞補 first: putting somebody on is why the organizer opens this.
-        actions: [
-          opts.onPromoteFromWaitlist && !frozen
-            ? { label: "遞補", attrs: `data-promote-waitlist="${w.id}"` }
-            : null,
-          opts.onLeaveWaitlist && !frozen && (!opts.canLeaveWaitlist || opts.canLeaveWaitlist(w))
-            ? { label: "移除", tone: "danger", attrs: `data-remove-waitlist="${w.id}"` }
-            : null,
-        ].filter(Boolean),
-      }) + (opts.onPromoteFromWaitlist && !frozen ? swapOutPicker(w) : "")
+    .map(
+      (w, i) =>
+        rosterRow({
+          num: i + 1,
+          person: w,
+          name: w.player_name + (viewerName && w.player_name === viewerName ? "（你）" : ""),
+          tone: `queued${viewerName && w.player_name === viewerName ? " me" : ""}`,
+          changed:
+            change && change.tab === "queued" && change.names.has(w.player_name)
+              ? change.phase
+              : false,
+          // The tab already says they are queued; only who brought them is
+          // added.
+          note: w.brought_by_name
+            ? `<span class="att-note by">${escapeHtml(w.brought_by_name)} 報名</span>`
+            : "",
+          // 遞補 first: putting somebody on is why the organizer opens this.
+          actions: [
+            opts.onPromoteFromWaitlist && !frozen
+              ? { label: "遞補", attrs: `data-promote-waitlist="${w.id}"` }
+              : null,
+            opts.onLeaveWaitlist && !frozen && (!opts.canLeaveWaitlist || opts.canLeaveWaitlist(w))
+              ? { label: "移除", tone: "danger", attrs: `data-remove-waitlist="${w.id}"` }
+              : null,
+          ].filter(Boolean),
+        }) + (opts.onPromoteFromWaitlist && !frozen ? swapOutPicker(w) : "")
     )
     .join("");
 
@@ -935,19 +937,12 @@ function renderGameDetail(container, season, game, options) {
     }
     <div class="gd-tabs" role="tablist">
       ${TAB_ORDER.map(
-        (t) => `<button type="button" role="tab" class="gd-tab${
-          t.key === activeTab ? " active" : ""
-        }${
-          change && t.key === change.tab
-            ? ` just-changed roster-change-${change.phase}`
-            : ""
-        }" data-gd-tab="${t.key}" aria-selected="${t.key === activeTab}"${
-          change && t.key === change.tab && change.phase === "pending"
-            ? ' aria-busy="true"'
-            : ""
-        }>${
-          t.label
-        } <b>${counts[t.key]}</b></button>`
+        (t) =>
+          `<button type="button" role="tab" class="gd-tab${t.key === activeTab ? " active" : ""}${
+            change && t.key === change.tab ? ` just-changed roster-change-${change.phase}` : ""
+          }" data-gd-tab="${t.key}" aria-selected="${t.key === activeTab}"${
+            change && t.key === change.tab && change.phase === "pending" ? ' aria-busy="true"' : ""
+          }>${t.label} <b>${counts[t.key]}</b></button>`
       ).join("")}
     </div>
     <div class="gd-panel" data-gd-panel="attending"${activeTab === "attending" ? "" : " hidden"}>
@@ -961,11 +956,7 @@ function renderGameDetail(container, season, game, options) {
       }
     </div>
     <div class="gd-panel" data-gd-panel="queued"${activeTab === "queued" ? "" : " hidden"}>
-      ${
-        waitlistRows
-          ? `<div class="att-list">${waitlistRows}</div>`
-          : emptyPanel("本場無人候補")
-      }
+      ${waitlistRows ? `<div class="att-list">${waitlistRows}</div>` : emptyPanel("本場無人候補")}
     </div>
     ${offerAbsentWithSub ? "<div data-absent-sub-holder></div>" : ""}
   `;
@@ -1068,9 +1059,9 @@ function renderGameDetail(container, season, game, options) {
       const genderSelect = container.querySelector(`[data-sub-gender="${id}"]`);
       if (nameInput) nameInput.value = pick.dataset.pickName;
       if (genderSelect) genderSelect.value = pick.dataset.pickGender || "";
-      container
-        .querySelectorAll(`[data-pick="${id}"]`)
-        .forEach((row) => row.classList.toggle("on", row === pick));
+      container.querySelectorAll(`[data-pick="${id}"]`).forEach((row) => {
+        row.classList.toggle("on", row === pick);
+      });
       return;
     }
     const confirmSub = e.target.closest("[data-confirm-sub]");

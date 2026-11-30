@@ -23,7 +23,13 @@ function report(name, problems) {
 }
 
 const post = async (path, body) =>
-  (await fetch(`${API}${path}`, { method: "POST", headers: auth, body: JSON.stringify(body || {}) })).json();
+  (
+    await fetch(`${API}${path}`, {
+      method: "POST",
+      headers: auth,
+      body: JSON.stringify(body || {}),
+    })
+  ).json();
 const get = async (path) => (await fetch(`${API}${path}`, { headers: auth })).json();
 
 (async () => {
@@ -48,10 +54,13 @@ const get = async (path) => (await fetch(`${API}${path}`, { headers: auth })).js
   const page = await browser.newPage({ viewport: { width: 390, height: 900 } });
   page.on("pageerror", (e) => errors.push(`JS: ${String(e).slice(0, 140)}`));
   page.on("dialog", (d) => d.accept());
-  await page.addInitScript((ids) => {
-    localStorage.setItem("vf_club", String(ids.club));
-    localStorage.setItem("vf_org_season", String(ids.season));
-  }, { club: club.id, season: season.id });
+  await page.addInitScript(
+    (ids) => {
+      localStorage.setItem("vf_club", String(ids.club));
+      localStorage.setItem("vf_org_season", String(ids.season));
+    },
+    { club: club.id, season: season.id }
+  );
 
   try {
     const logged = [];
@@ -65,11 +74,16 @@ const get = async (path) => (await fetch(`${API}${path}`, { headers: auth })).js
     // Ready means the button is on screen and the page knows which
     // season it is looking at — not a fixed wait that may end early.
     await page.waitForSelector("#settle-btn:visible", { timeout: 20000 });
-    await page.waitForFunction(
-      (id) => typeof currentSeason !== "undefined" && currentSeason && String(currentSeason.id) === String(id),
-      String(season.id),
-      { timeout: 20000 }
-    ).catch(() => {});
+    await page
+      .waitForFunction(
+        (id) =>
+          typeof currentSeason !== "undefined" &&
+          currentSeason &&
+          String(currentSeason.id) === String(id),
+        String(season.id),
+        { timeout: 20000 }
+      )
+      .catch(() => {});
     await page.click("#settle-btn");
     await page.waitForTimeout(2500);
     const settled = await page.evaluate(() => ({
@@ -105,7 +119,9 @@ const get = async (path) => (await fetch(`${API}${path}`, { headers: auth })).js
     report("復原之後季別解鎖，退費被沖銷掉但紀錄留著", [
       ...(afterUndo.settled_at === null ? [] : ["伺服器上還是鎖著"]),
       ...(back.beforeShown && back.afterHidden ? [] : ["畫面沒有回到未結算的樣子"]),
-      ...(refunds.length === 2 ? [] : [`退費紀錄有 ${refunds.length} 筆，應該是原本那筆加一筆沖銷`]),
+      ...(refunds.length === 2
+        ? []
+        : [`退費紀錄有 ${refunds.length} 筆，應該是原本那筆加一筆沖銷`]),
       ...(refunds.reduce((sum, e) => sum + Number(e.amount), 0) === 0 ? [] : ["兩筆加起來不是零"]),
       ...(back.toast.includes("已復原") ? [] : [`畫面說的是「${back.toast}」`]),
       ...errors,
@@ -132,7 +148,9 @@ const get = async (path) => (await fetch(`${API}${path}`, { headers: auth })).js
     await page.waitForTimeout(1200);
     await page.click("#unsettle-btn");
     await page.waitForTimeout(2500);
-    const told = await page.evaluate(() => (document.querySelector(".toast") || {}).textContent || "");
+    const told = await page.evaluate(
+      () => (document.querySelector(".toast") || {}).textContent || ""
+    );
     report("已經領過現金的人會被指名說出來", [
       ...(told.includes("阿季") ? [] : [`畫面說的是「${told}」`]),
       ...(told.includes("應收") ? [] : ["沒有說清楚那筆現在記在誰頭上"]),

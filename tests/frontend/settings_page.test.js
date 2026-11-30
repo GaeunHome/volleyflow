@@ -34,7 +34,10 @@ function season(overrides = {}) {
     location: "晴光館",
     change_deadline_hours: 24,
     settled_at: null,
-    members: [{ id: 1, name: "甲" }, { id: 2, name: "乙" }],
+    members: [
+      { id: 1, name: "甲" },
+      { id: 2, name: "乙" },
+    ],
     games: [
       game(1, "2020-09-15"),
       game(2, "2020-09-22", { air_conditioned: true, share: "235" }),
@@ -105,7 +108,11 @@ test("a game already played can be called off but not moved", async () => {
 
   assert.equal(api.elements["game-edit-fields"].hidden, true);
   assert.equal(api.elements["game-save"].hidden, true);
-  assert.equal(api.elements["game-cancel-zone"].hidden, false, "a night recorded wrongly is correctable");
+  assert.equal(
+    api.elements["game-cancel-zone"].hidden,
+    false,
+    "a night recorded wrongly is correctable"
+  );
   assert.match(api.elements["game-sheet-note"].textContent, /已結束/);
 });
 

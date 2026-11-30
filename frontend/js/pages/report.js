@@ -90,7 +90,7 @@ async function sendReport() {
   } catch (e) {
     btn.disabled = false;
     btn.textContent = "送出回報";
-    toast("送出失敗：" + e.message);
+    toast(`送出失敗：${e.message}`);
   }
 }
 

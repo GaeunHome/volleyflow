@@ -95,8 +95,7 @@ function setHasSeason(hasSeason) {
     // two weekly tabs, but still tappable.
     const games = currentSeason.games;
     const last = games[games.length - 1];
-    const stillRunning =
-      currentSeason.settled_at === null && !!last && last.date >= today;
+    const stillRunning = currentSeason.settled_at === null && !!last && last.date >= today;
     const closingTab = document.querySelector('#ledger-tabs [data-tab="closing"]');
     if (closingTab) closingTab.classList.toggle("quiet", stillRunning);
     // 當天臨打 first: what this page is opened for most days.
@@ -132,16 +131,20 @@ async function loadLedger(seasonId) {
   errorEl.textContent = "";
   try {
     // Cached copy first, network second; a 404 reports through the catch.
-    await getJsonSWR(`${API_BASE}/seasons/${seasonId}`, (season) => {
-      paint(season).catch((e) => {
-        if (!ledgerLoad.current(ticket)) return;
-        errorEl.textContent = "連不上伺服器：" + e.message;
-      });
-    }, { headers: authHeader() });
+    await getJsonSWR(
+      `${API_BASE}/seasons/${seasonId}`,
+      (season) => {
+        paint(season).catch((e) => {
+          if (!ledgerLoad.current(ticket)) return;
+          errorEl.textContent = `連不上伺服器：${e.message}`;
+        });
+      },
+      { headers: authHeader() }
+    );
   } catch (e) {
     if (!ledgerLoad.current(ticket)) return;
     document.getElementById("no-season").innerHTML = "";
-    errorEl.textContent = "連不上伺服器：" + e.message;
+    errorEl.textContent = `連不上伺服器：${e.message}`;
   }
 
   async function paint(season) {
@@ -304,7 +307,8 @@ function moneyRowHtml(playerId, name, gender, split, extraBreakLabel, extraBreak
   const netCls = due === 0 ? "clear" : due > 0 ? "owed" : "owe";
   const netText = due === 0 ? "已結清" : due > 0 ? `應退 $${due}` : `應收 $${Math.abs(due)}`;
   const breakParts = [];
-  if (extraBreakLabel) breakParts.push(`<span>${extraBreakLabel} <b>$${extraBreakValue}</b></span>`);
+  if (extraBreakLabel)
+    breakParts.push(`<span>${extraBreakLabel} <b>$${extraBreakValue}</b></span>`);
   if (split.scope === "night") {
     // Mention the rest of the season too, but take only this night here.
     if (split.seasonOwed > Math.abs(Math.min(due, 0))) {
@@ -313,7 +317,9 @@ function moneyRowHtml(playerId, name, gender, split, extraBreakLabel, extraBreak
   } else if (split.scope === "season") {
     // Other seasons, possibly later ones, so not 上季.
     if (split.otherTotal !== 0) {
-      breakParts.push(`<span>其他季別 <b>${split.otherTotal > 0 ? "+" : "−"}$${Math.abs(split.otherTotal)}</b></span>`);
+      breakParts.push(
+        `<span>其他季別 <b>${split.otherTotal > 0 ? "+" : "−"}$${Math.abs(split.otherTotal)}</b></span>`
+      );
     }
   } else if (split.earlierTotal !== 0) {
     // Beside 本季季費 the credit comes off it; alone it is what earlier
@@ -353,9 +359,7 @@ function moneyRowHtml(playerId, name, gender, split, extraBreakLabel, extraBreak
   // A guest's fee is on their own ledger, but the member who brought them
   // hands over the cash, so name them.
   const brought = balanceOf(playerId).brought_by;
-  const broughtTag = brought
-    ? `<span class="m-brought">${escapeHtml(brought)} 報名</span>`
-    : "";
+  const broughtTag = brought ? `<span class="m-brought">${escapeHtml(brought)} 報名</span>` : "";
 
   return `
     <div class="m-row">
@@ -370,7 +374,6 @@ function moneyRowHtml(playerId, name, gender, split, extraBreakLabel, extraBreak
     </div>
   `;
 }
-
 
 // Scoped to the clicked row: one player can have rows in several tabs.
 function showPartialInput(btn) {
@@ -406,7 +409,7 @@ async function undoEntry(entryId) {
     toast("已復原", "good");
     if (!document.getElementById("history-backdrop").hidden) openHistory(historyPlayerId);
   } catch (e) {
-    toast("復原失敗：" + e.message);
+    toast(`復原失敗：${e.message}`);
   }
 }
 
@@ -443,7 +446,9 @@ function closeHistory() {
 
 function historyHtml(entries) {
   if (!entries.length) return '<div class="empty">還沒有任何紀錄</div>';
-  const undone = new Set(entries.filter((e) => e.reverses_entry_id).map((e) => e.reverses_entry_id));
+  const undone = new Set(
+    entries.filter((e) => e.reverses_entry_id).map((e) => e.reverses_entry_id)
+  );
   return entries
     .slice()
     .reverse()
@@ -452,7 +457,9 @@ function historyHtml(entries) {
       const label = e.reverses_entry_id
         ? "復原"
         : e.entry_type === "payment"
-          ? amount > 0 ? "收款" : "退款"
+          ? amount > 0
+            ? "收款"
+            : "退款"
           : ENTRY_LABELS[e.entry_type] || e.entry_type;
       const canUndo = e.entry_type === "payment" && !e.reverses_entry_id && !undone.has(e.id);
       const when = stampTime(e.recorded_at);
@@ -515,7 +522,7 @@ async function submitPayment(playerId, amount, gameId = null) {
     balances[playerId] = before;
     bumpLocalRevision();
     renderTabsFromBalances();
-    toast("記錄失敗：" + e.message);
+    toast(`記錄失敗：${e.message}`);
   }
 }
 
@@ -550,12 +557,12 @@ function renderFeeTab() {
 
   document.getElementById("fee-list").innerHTML =
     rowsHtml || '<div class="empty">本季尚無固定成員</div>';
-  document.getElementById("fee-collected").textContent = `$${Math.round(collected)} / $${Math.round(total)}`;
-  document.getElementById("fee-progress").style.width = total > 0 ? `${Math.min(100, (collected / total) * 100)}%` : "0%";
+  document.getElementById("fee-collected").textContent =
+    `$${Math.round(collected)} / $${Math.round(total)}`;
+  document.getElementById("fee-progress").style.width =
+    total > 0 ? `${Math.min(100, (collected / total) * 100)}%` : "0%";
   // Counted the same way as the bar above.
-  const unpaidCount = season.members.filter(
-    (m) => splitLedger(balanceOf(m.id)).due < 0
-  ).length;
+  const unpaidCount = season.members.filter((m) => splitLedger(balanceOf(m.id)).due < 0).length;
   document.getElementById("fee-hint").textContent =
     unpaidCount === 0
       ? "全部已收"
@@ -581,6 +588,7 @@ function renderFeeTab() {
  *   organizer can tell them in person).
  */
 function feeNoticeState(season, today) {
+  // biome-ignore lint/complexity/useMathMinMax: ISO date strings, compared as text
   const last = season.games.reduce((max, g) => (g.date > max ? g.date : max), "");
   if (!last || last < today) return { kind: "none" };
   if (season.previous_season_settled === false) {
@@ -591,7 +599,10 @@ function feeNoticeState(season, today) {
   );
   const recipients = owing.filter((m) => m.linked);
   const sent = season.members.filter((m) => m.fee_notice_sent_at);
-  const lastSent = sent.map((m) => m.fee_notice_sent_at).sort().pop();
+  const lastSent = sent
+    .map((m) => m.fee_notice_sent_at)
+    .sort()
+    .pop();
   if (recipients.length === 0) {
     return sent.length
       ? { kind: "done", text: `已通知 <b>${sent.length}</b> 人・${sentTime(lastSent)}` }
@@ -653,7 +664,9 @@ async function openFeeNotice() {
       return;
     }
     list.innerHTML = recipients
-      .map((r) => `<div><span>${escapeHtml(r.name)}</span><span>應繳 $${Number(r.due)}</span></div>`)
+      .map(
+        (r) => `<div><span>${escapeHtml(r.name)}</span><span>應繳 $${Number(r.due)}</span></div>`
+      )
       .join("");
     document.getElementById("notice-sample-name").textContent = recipients[0].name;
     sample.textContent = recipients[0].text;
@@ -683,7 +696,7 @@ async function sendFeeNotice(btn) {
     );
     loadLedger(currentSeason.id);
   } catch (e) {
-    toast("傳送失敗：" + translateApiError(e.message));
+    toast(`傳送失敗：${translateApiError(e.message)}`);
   }
 }
 
@@ -704,10 +717,12 @@ function renderDropInGamePicker() {
   const today = todayString();
   const games = currentSeason.games;
   const played = games.filter((g) => g.date <= today);
-  const nearest =
-    games.find((g) => g.date === today) || played[played.length - 1] || games[0];
+  const nearest = games.find((g) => g.date === today) || played[played.length - 1] || games[0];
   picker.innerHTML = currentSeason.games
-    .map((g) => `<option value="${g.id}">${describeDate(g.date).label}（臨打 ${g.confirmed_drop_ins.length} 人）</option>`)
+    .map(
+      (g) =>
+        `<option value="${g.id}">${describeDate(g.date).label}（臨打 ${g.confirmed_drop_ins.length} 人）</option>`
+    )
     .join("");
   if (nearest) picker.value = nearest.id;
   picker.onchange = renderDropInList;
@@ -760,7 +775,9 @@ async function renderClosingTab() {
     return;
   }
 
-  document.getElementById("closing-settled-at").textContent = season.settled_at.slice(0, 16).replace("T", " ");
+  document.getElementById("closing-settled-at").textContent = season.settled_at
+    .slice(0, 16)
+    .replace("T", " ");
   // Up to this season, like everything on this tab.
   const kept = season.members.filter((m) => splitLedger(balanceOf(m.id)).due !== 0);
   document.getElementById("closing-all-clear").hidden = kept.length > 0;
@@ -796,7 +813,7 @@ function settleBlocker(season, today) {
 }
 
 function shiftDate(iso, days) {
-  const d = new Date(iso + "T00:00:00");
+  const d = new Date(`${iso}T00:00:00`);
   d.setDate(d.getDate() + days);
   return localIso(d);
 }
@@ -828,9 +845,7 @@ function renderClosingChoices(season, preview) {
   season = closingSeason;
   // Add the refund the settlement is about to credit, or someone owed
   // exactly their refund would read as 已結清.
-  const refundOf = new Map(
-    closingPreview.members.map((m) => [m.player_id, Number(m.refund)])
-  );
+  const refundOf = new Map(closingPreview.members.map((m) => [m.player_id, Number(m.refund)]));
   const rows = season.members
     .map((m) => ({
       id: m.id,
@@ -881,8 +896,9 @@ function renderClosingCash(rows) {
     moves += 1;
   }
   const el = document.getElementById("closing-cash");
-  el.textContent = moves === 0 ? "—" : (total > 0 ? "+" : total < 0 ? "−" : "") + "$" + Math.abs(total);
-  el.className = "balance-value" + (moves === 0 ? " even" : total > 0 ? " owed" : " owe");
+  el.textContent =
+    moves === 0 ? "—" : `${total > 0 ? "+" : total < 0 ? "−" : ""}$${Math.abs(total)}`;
+  el.className = `balance-value${moves === 0 ? " even" : total > 0 ? " owed" : " owe"}`;
   const pending = document.getElementById("closing-pending");
   pending.hidden = rows.length === 0;
   pending.textContent = `結算時記錄：現金收付 ${moves} 筆，保留 ${rows.length - moves} 筆。`;
@@ -925,9 +941,7 @@ async function settleSeason() {
   const btn = document.getElementById("settle-btn");
   // Read now from the figures on screen; members not in closingCash are
   // not sent.
-  const refundOf = new Map(
-    closingPreview.members.map((m) => [m.player_id, Number(m.refund)])
-  );
+  const refundOf = new Map(closingPreview.members.map((m) => [m.player_id, Number(m.refund)]));
   const cash = [...closingCash.keys()]
     .map((id) => ({
       player_id: id,
@@ -941,7 +955,7 @@ async function settleSeason() {
     closingCash.clear();
     loadLedger(currentSeason.id);
   } catch (e) {
-    toast("結算失敗：" + e.message);
+    toast(`結算失敗：${e.message}`);
     btn.disabled = false;
     btn.textContent = "結算本季";
   }

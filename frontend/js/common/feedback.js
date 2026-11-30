@@ -215,11 +215,10 @@ function noClubYetHtml() {
  */
 function signInFailureHtml(identified) {
   if (identified === false) {
-    return emptyStateHtml(
-      "連不上伺服器",
-      "伺服器正在啟動，約需 30 秒，請稍後重新載入。",
-      { label: "重新載入", onclick: "location.reload()" }
-    );
+    return emptyStateHtml("連不上伺服器", "伺服器正在啟動，約需 30 秒，請稍後重新載入。", {
+      label: "重新載入",
+      onclick: "location.reload()",
+    });
   }
   // On a laptop LINE cannot open localhost, so explain local sign-in
   // instead.
@@ -247,7 +246,7 @@ function toast(message, kind, action) {
     document.body.appendChild(host);
   }
   const el = document.createElement("div");
-  el.className = "toast" + (kind ? " " + kind : "");
+  el.className = `toast${kind ? ` ${kind}` : ""}`;
   el.textContent = message;
   if (action) {
     const button = document.createElement("button");
@@ -262,8 +261,11 @@ function toast(message, kind, action) {
   }
   host.appendChild(el);
   // Long enough to read; longer when there is something to tap.
-  setTimeout(() => {
-    el.classList.add("out");
-    setTimeout(() => el.remove(), 220);
-  }, action ? 6000 : kind === "good" ? 1800 : 3600);
+  setTimeout(
+    () => {
+      el.classList.add("out");
+      setTimeout(() => el.remove(), 220);
+    },
+    action ? 6000 : kind === "good" ? 1800 : 3600
+  );
 }

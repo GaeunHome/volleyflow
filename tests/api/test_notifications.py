@@ -231,7 +231,8 @@ def test_people_told_before_the_change_are_not_told_again_by_it(
         "alembic/versions/e4b91c7d2a50_tell_each_promotion_once.py"
     )
     spec = importlib.util.spec_from_file_location("tell_each_promotion_once", path)
-    assert spec is not None and spec.loader is not None
+    assert spec is not None
+    assert spec.loader is not None
     migration = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)
 

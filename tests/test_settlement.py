@@ -104,7 +104,7 @@ def test_settle_member_ignores_absences_on_a_cancelled_refunded_game():
     season = Season(
         id=season.id,
         total_venue_cost=season.total_venue_cost,
-        games=(GAME1, refunded_game) + season.games[2:],
+        games=(GAME1, refunded_game, *season.games[2:]),
         members=season.members,
         capacity=season.capacity,
     )

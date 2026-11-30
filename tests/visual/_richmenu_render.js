@@ -10,7 +10,7 @@
 //   node tests/visual/_richmenu_render.js <source.html> <out.png>
 
 const { chromium } = require("playwright");
-const path = require("path");
+const path = require("node:path");
 
 // The rich menu's compact size by default. Overridable because the same
 // renderer now also produces the Official Account's profile picture,
@@ -32,7 +32,7 @@ if (!source || !out) {
   // document's own height instead.
   const page = await browser.newPage({ viewport: { width: WIDTH, height: HEIGHT } });
   try {
-    await page.goto("file:///" + path.resolve(source).replace(/\\/g, "/"));
+    await page.goto(`file:///${path.resolve(source).replace(/\\/g, "/")}`);
     // The face arrives over the network. Screenshotting before it lands
     // silently bakes in the fallback, and nobody notices until the menu
     // is already on everyone's phone.

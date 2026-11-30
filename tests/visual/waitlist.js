@@ -61,7 +61,11 @@ function inDays(days) {
 
   const club = await post("/clubs", { name: "候補測試" });
   const invite = await get(`/clubs/${club.id}/invite`);
-  await post(`/clubs/${club.id}/join`, { invite: invite.token, wants_fixed_membership: true }, asMember);
+  await post(
+    `/clubs/${club.id}/join`,
+    { invite: invite.token, wants_fixed_membership: true },
+    asMember
+  );
   await post(`/clubs/${club.id}/members/${member.id}/approve`, { as_fixed: true });
 
   // Capacity two, two fixed members: the night is already full, so the
@@ -103,8 +107,8 @@ function inDays(days) {
     await page.waitForSelector('#game-sheet-backdrop [data-gd-panel="queued"]:not([hidden])', {
       timeout: 10000,
     });
-    const waiting = await page.evaluate(
-      () => document.querySelector('[data-gd-panel="queued"]').innerText.replace(/\s+/g, " ").trim()
+    const waiting = await page.evaluate(() =>
+      document.querySelector('[data-gd-panel="queued"]').innerText.replace(/\s+/g, " ").trim()
     );
     report("額滿時報名的人排進候補，畫面說得出來", [
       ...(waiting.includes(GUEST) ? [] : [`候補那一頁寫的是: ${waiting.slice(0, 80)}`]),
@@ -160,11 +164,13 @@ function inDays(days) {
     );
     await page.click("#hero-wrap .hero-more");
     await page.waitForSelector("#game-sheet-backdrop:not([hidden])", { timeout: 10000 });
-    const attending = await page.evaluate(
-      () => document.querySelector('[data-gd-panel="attending"]').innerText.replace(/\s+/g, " ").trim()
+    const attending = await page.evaluate(() =>
+      document.querySelector('[data-gd-panel="attending"]').innerText.replace(/\s+/g, " ").trim()
     );
     report("有人請假之後，候補的人自動遞補上場", [
-      ...(nowPlaying.includes(GUEST) ? [] : [`伺服器上的出席名單是 ${nowPlaying.join("、") || "空的"}`]),
+      ...(nowPlaying.includes(GUEST)
+        ? []
+        : [`伺服器上的出席名單是 ${nowPlaying.join("、") || "空的"}`]),
       ...(stillQueued.includes(GUEST) ? [`${GUEST} 還留在候補裡`] : []),
       ...(attending.includes(GUEST) ? [] : [`出席那一頁寫的是: ${attending.slice(0, 80)}`]),
     ]);
@@ -179,7 +185,12 @@ function inDays(days) {
       const row = [...document.querySelectorAll("#dropin-list .m-row")].find((r) =>
         r.innerText.includes(who)
       );
-      return row ? { text: row.innerText.replace(/\s+/g, " ").trim(), canCollect: !!row.querySelector(".paid") } : null;
+      return row
+        ? {
+            text: row.innerText.replace(/\s+/g, " ").trim(),
+            canCollect: !!row.querySelector(".paid"),
+          }
+        : null;
     }, GUEST);
     report("當天臨打的錢，帳務頁收得到", [
       ...(owedRow ? [] : [`當天臨打那一頁找不到 ${GUEST}`]),

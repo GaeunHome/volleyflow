@@ -28,12 +28,12 @@ def test_share_per_game_returns_a_decimal():
 
 
 def test_share_per_game_rejects_zero_games():
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="total_games must be positive"):
         share_per_game(Decimal("10000"), total_games=0, capacity=5)
 
 
 def test_share_per_game_rejects_zero_capacity():
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="capacity must be positive"):
         share_per_game(Decimal("10000"), total_games=8, capacity=0)
 
 
