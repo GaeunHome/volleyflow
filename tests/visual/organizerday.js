@@ -178,7 +178,14 @@ function inDays(days) {
       timeout: 10000,
     });
     const absenceId = (await get(`/seasons/${season.id}`)).games[0].absences[0].id;
-    await page.click(`[data-toggle-sub="${absenceId}"]`);
+    // Expand this absence row to reveal its actions.
+    const assign = page.locator(`[data-toggle-sub="${absenceId}"]`);
+    const absenceRow = page
+      .locator('#game-sheet-backdrop [data-gd-panel="absent"] .att-row')
+      .filter({ has: assign });
+    await absenceRow.locator("[data-row-toggle]").click();
+    await absenceRow.locator('[data-row-toggle][aria-expanded="true"]').waitFor();
+    await assign.click();
     await page.waitForSelector(`[data-sub-name="${absenceId}"]`, { timeout: 10000 });
     await page.fill(`[data-sub-name="${absenceId}"]`, SUB);
     await page.click(`[data-confirm-sub="${absenceId}"]`);
@@ -194,21 +201,13 @@ function inDays(days) {
 
     // The money, and the tap that shouldn't have happened.
     await page.goto(`${BASE}/organizer-ledger.html?as=${encodeURIComponent(ORGANIZER)}`);
-    await page.waitForSelector("#ledger-tabs:not([hidden])", { timeout: 25000 });
-    await page.waitForTimeout(1500);
-    const collected = await page.evaluate((who) => {
-      const row = [...document.querySelectorAll("#fee-list .m-row")].find((r) =>
-        r.innerText.includes(who)
-      );
-      if (!row || !row.querySelector(".paid")) return false;
-      row.querySelector(".paid").click();
-      return true;
-    }, MEMBER);
+    await page.locator('#ledger-tabs [data-tab="fee"]').click();
+    const feeRow = page.locator("#fee-list .m-row").filter({ hasText: MEMBER });
+    await feeRow.getByRole("button", { name: "已收", exact: true }).click();
     await page.waitForTimeout(2500);
     const afterPaying = await get(`/clubs/${club.id}/players/${member.id}/ledger`);
     const payments = afterPaying.entries.filter((e) => e.entry_type === "payment");
     report("季費收得起來", [
-      ...(collected ? [] : [`季費那一頁找不到 ${MEMBER} 的「已收」`]),
       ...(payments.length === 1 ? [] : [`收款紀錄有 ${payments.length} 筆`]),
     ]);
 

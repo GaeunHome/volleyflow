@@ -59,33 +59,32 @@ const PAGES = [
   {
     file: "profile.html",
     what: "個人資料・我的球隊（標題）",
-    // renderClubs sets this after its first hop — profile.html:271.
-    ready: `/我的球隊 \\d+ 個/.test((document.getElementById("clubs-label") || {}).textContent || "")`,
+    // The static heading becomes visible when identity reveals the profile.
+    ready: `Array.from(document.querySelectorAll("#content:not([hidden]) .lgroup"))
+      .some((el) => el.textContent.trim() === "我的球隊")`,
   },
   {
     file: "profile.html",
     what: "個人資料・我的球隊（明細）",
-    // ...and the rows only after N more ledger reads — profile.html:281.
-    // Measured separately because the gap between these two marks is
-    // exactly the wait that was reported.
-    ready: `((document.getElementById("clubs-list") || {}).innerHTML || "").trim().length > 0`,
+    // The club link appears after the profile's data request fills the list.
+    ready: `Array.from(document.querySelectorAll("#content:not([hidden]) #clubs-list a .lrow-name"))
+      .some((el) => el.textContent === ${JSON.stringify(CLUB)})`,
   },
   {
     file: "developer.html",
     what: "後台總覽",
-    // The four figures replace their spinners once /developer/overview
-    // answers. Resolves on the permission empty state too, which removes
-    // #kpis altogether — fine: the round trip is what is being timed, not
-    // the verdict. (The page's blocks are static markup, so "#overview
-    // has content" would be true before any request.)
+    // Count the figures or the permission message after the API answers.
     ready: `(() => { const k = document.getElementById("kpis");
-      return !k || (k.innerHTML.trim().length > 0 && !k.querySelector(".spinner")); })()`,
+      const title = document.querySelector("#overview .empty-state h3")?.textContent;
+      return !!(k?.querySelector(".kpi-num") && !k.querySelector(".spinner")) ||
+        title === "沒有查看權限" || title === "尚未設定"; })()`,
   },
   {
     file: "reports.html",
     what: "問題回報",
-    ready: `(() => { const el = document.getElementById("reports");
-      return !!el && !el.querySelector(".spinner") && el.innerHTML.trim().length > 0; })()`,
+    ready: `(() => { const title = document.querySelector("#reports .empty-state h3")?.textContent;
+      return !!document.querySelector("#reports .report") ||
+        ["沒有查看權限", "尚未設定", "目前沒有回報"].includes(title); })()`,
   },
 ];
 

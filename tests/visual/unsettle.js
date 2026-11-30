@@ -32,13 +32,22 @@ const post = async (path, body) =>
   ).json();
 const get = async (path) => (await fetch(`${API}${path}`, { headers: auth })).json();
 
+function daysAgo(days) {
+  const date = new Date();
+  date.setUTCDate(date.getUTCDate() - days);
+  return new Intl.DateTimeFormat("sv-SE", {
+    timeZone: "Asia/Taipei",
+    dateStyle: "short",
+  }).format(date);
+}
+
 (async () => {
   // A club of its own: settling the seeded season would lock it for
   // every other check that uses it.
   const club = await post("/clubs", { name: "結算測試" });
   const season = await post(`/clubs/${club.id}/seasons`, {
     total_venue_cost: "1000",
-    game_dates: ["2031-05-06", "2031-05-13"],
+    game_dates: [daysAgo(14), daysAgo(7)],
     member_names: ["阿季", "小結"],
     capacity: 2,
     minimum_roster: 1,
@@ -69,28 +78,51 @@ const get = async (path) => (await fetch(`${API}${path}`, { headers: auth })).js
         logged.push(`${m.type()}: ${m.text().slice(0, 140)}`);
       }
     });
-    await page.goto(`${BASE}/organizer-ledger.html?as=${encodeURIComponent(WHO)}#settle`);
-    await page.waitForSelector("#tab-closing:not([hidden])", { timeout: 20000 });
-    // Ready means the button is on screen and the page knows which
-    // season it is looking at — not a fixed wait that may end early.
-    await page.waitForSelector("#settle-btn:visible", { timeout: 20000 });
-    await page
-      .waitForFunction(
-        (id) =>
-          typeof currentSeason !== "undefined" &&
-          currentSeason &&
-          String(currentSeason.id) === String(id),
-        String(season.id),
-        { timeout: 20000 }
-      )
-      .catch(() => {});
+    // Hold the preview while the rest of the ledger loads. The organizer
+    // can submit settlement only after the page has the amounts.
+    let releasePreview;
+    const previewGate = new Promise((resolve) => {
+      releasePreview = resolve;
+    });
+    const previewUrl = `${API}/seasons/${season.id}/settlement`;
+    await page.route(
+      previewUrl,
+      async (route) => {
+        await previewGate;
+        await route.continue();
+      },
+      { times: 1 }
+    );
+    try {
+      await Promise.all([
+        page.waitForRequest(
+          (request) => request.url() === previewUrl && request.method() === "GET"
+        ),
+        page.goto(`${BASE}/organizer-ledger.html?as=${encodeURIComponent(WHO)}#settle`),
+      ]);
+      await page.locator("#fee-collected").filter({ hasText: /\$/ }).waitFor({ state: "attached" });
+      const available = await page
+        .locator("#settle-btn:enabled")
+        .waitFor({ timeout: 2000 })
+        .then(
+          () => true,
+          (error) => {
+            if (error.name !== "TimeoutError") throw error;
+            return false;
+          }
+        );
+      report("結算預覽載入時，不能送出結算", available ? ["結算本季已可按，但預覽尚未載入"] : []);
+    } finally {
+      releasePreview();
+    }
+    await page.locator("#closing-preview").getByText("阿季", { exact: true }).waitFor();
     await page.click("#settle-btn");
-    await page.waitForTimeout(2500);
+    await page.locator("#closing-after").waitFor();
     const settled = await page.evaluate(() => ({
       beforeHidden: document.getElementById("closing-before").hidden,
       afterShown: !document.getElementById("closing-after").hidden,
-      undo: !!document.getElementById("unsettle-btn"),
-      nextSeason: document.getElementById("closing-after").textContent.includes("開新一季"),
+      undo: document.getElementById("unsettle-btn").getBoundingClientRect().height > 0,
+      nextSeason: document.getElementById("closing-after").innerText.includes("開新一季"),
     }));
     const onServer = await get(`/seasons/${season.id}`);
     report("結算之後，畫面上同時給得出「復原」和「開新一季」", [
@@ -103,8 +135,6 @@ const get = async (path) => (await fetch(`${API}${path}`, { headers: auth })).js
       // that never looked.
       ...logged,
     ]);
-
-    const refunded = (await get(`/clubs/${club.id}/players/${away.id}/ledger`)).balance;
 
     await page.click("#unsettle-btn");
     await page.waitForTimeout(2500);
@@ -130,7 +160,7 @@ const get = async (path) => (await fetch(`${API}${path}`, { headers: auth })).js
     // Now the case undoing cannot put right: the refund was handed over
     // in cash before the organizer changed their mind.
     await page.click("#settle-btn");
-    await page.waitForTimeout(2000);
+    await page.locator("#closing-after").waitFor();
     // Her refund, not her balance: the season fee is charged when she
     // joins the roster and is the larger of the two, so her balance
     // after settling is still what she owes.

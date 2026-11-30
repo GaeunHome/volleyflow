@@ -158,7 +158,14 @@ function inDays(days) {
       timeout: 10000,
     });
     const absenceId = serverAfterLeave.games[0].absences.find((a) => a.player_name === MEMBER).id;
-    await page.click(`[data-toggle-sub="${absenceId}"]`);
+    // Expand this absence row to reveal its actions.
+    const assign = page.locator(`[data-toggle-sub="${absenceId}"]`);
+    const absenceRow = page
+      .locator('#game-sheet-backdrop [data-gd-panel="absent"] .att-row')
+      .filter({ has: assign });
+    await absenceRow.locator("[data-row-toggle]").click();
+    await absenceRow.locator('[data-row-toggle][aria-expanded="true"]').waitFor();
+    await assign.click();
     await page.waitForSelector(`[data-sub-name="${absenceId}"]`, { timeout: 10000 });
     await page.fill(`[data-sub-name="${absenceId}"]`, SUB);
     await page.click(`[data-confirm-sub="${absenceId}"]`);

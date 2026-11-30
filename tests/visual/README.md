@@ -41,6 +41,21 @@ local server and re-run `scripts/seed_dev.py` afterwards.
 None are in CI: a headless browser download on every push costs more than
 it catches at this size.
 
+## README screenshots
+
+Start both local servers with development sign-in enabled, then run from
+the repository root:
+
+```sh
+uv run python scripts/seed_dev.py
+node tests/visual/readme_shots.js
+```
+
+This captures the seed organizer's member page, attendance sheet and
+season fees at 390×844 with 2× scaling and the light theme. The capture
+clock follows the seed schedule, which supplies the dates printed in the
+images.
+
 ## Why `feedback.js` is separate from `smoke.js`
 
 `smoke.js` waits 900ms and asks whether anything happened, which catches

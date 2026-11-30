@@ -25,6 +25,7 @@
 const { chromium } = require("playwright");
 
 const BASE = "http://localhost:5500";
+const API = "http://localhost:8000";
 const AS = encodeURIComponent("周恆");
 // Ordered so the destructive page runs last. Auditing the roster screen
 // presses every 移除 on it, which leaves the later pages with an empty
@@ -99,7 +100,17 @@ const SNAPSHOT = `(() => {
  * while a request is in flight. So both conditions have to hold: nothing
  * outstanding to this project's own API, and the controls have stopped
  * appearing. */
-async function settle(page, traffic) {
+async function settle(page, traffic, path) {
+  if (path === "reports.html") {
+    // This page has too few buttons for the generic readiness check.
+    const reports = page.locator("#reports");
+    await reports
+      .getByRole("heading", { name: /^(沒有查看權限|尚未設定|目前沒有回報)$/ })
+      .or(reports.locator(".report"))
+      .first()
+      .waitFor();
+    return;
+  }
   let stable = 0;
   let last = -1;
   for (let waited = 0; waited < 25000 && stable < 3; waited += 250) {
@@ -112,6 +123,24 @@ async function settle(page, traffic) {
     await page.waitForTimeout(250);
   }
   await page.waitForTimeout(600);
+}
+
+async function checkSettingsTabs(page) {
+  const tab = (key) => page.locator(`[data-set-tab="${key}"]`);
+  const expectTab = async (key) => {
+    await page.locator(`[data-set-tab="${key}"][aria-selected="true"]`).waitFor({ timeout: 4000 });
+    await page.locator(`[data-set-panel="${key}"]`).waitFor({ timeout: 4000 });
+    const selected = await page.locator('[data-set-tab][aria-selected="true"]').count();
+    const panels = await page.locator("[data-set-panel]:visible").count();
+    if (selected !== 1 || panels !== 1) {
+      throw new Error(`Settings tab ${key}: ${selected} selected tabs, ${panels} visible panels`);
+    }
+  };
+  await expectTab("season");
+  for (const key of ["games", "club", "season"]) {
+    await tab(key).click();
+    await expectTab(key);
+  }
 }
 
 async function pressEach(page, path, { only, dialogs }) {
@@ -154,6 +183,8 @@ async function pressEach(page, path, { only, dialogs }) {
         return {
           text: (b.textContent || "").trim().slice(0, 20),
           usable: r.height > 0 && r.width > 0 && !b.disabled,
+          selectedSettingsTab:
+            b.hasAttribute("data-set-tab") && b.getAttribute("aria-selected") === "true",
         };
       },
       [sel, i]
@@ -182,20 +213,21 @@ async function pressEach(page, path, { only, dialogs }) {
       before.url !== after.url ||
       dialogs.requests > netBefore ||
       dialogs.count > dialogsBefore;
-    if (!acted && !IDEMPOTENT.some((re) => re.test(info.text))) {
+    if (!acted && !info.selectedSettingsTab && !IDEMPOTENT.some((re) => re.test(info.text))) {
       dead.push(info.text || "(no label)");
     }
 
     if (before.url !== after.url) {
       await page.goto(`${BASE}/${path}?as=${AS}`, { waitUntil: "domcontentloaded" });
-      await settle(page, dialogs);
+      await settle(page, dialogs, path);
     }
   }
   return { pressed, dead };
 }
 
-async function auditPage(browser, path) {
+async function auditPage(browser, path, clubId) {
   const page = await browser.newPage({ viewport: { width: 390, height: 900 } });
+  await page.addInitScript((id) => localStorage.setItem("vf_club", String(id)), clubId);
   const errors = [];
   const notes = [];
   page.on("pageerror", (e) => errors.push(`JS: ${String(e).slice(0, 120)}`));
@@ -258,7 +290,8 @@ async function auditPage(browser, path) {
   page.on("requestfailed", finished);
 
   await page.goto(`${BASE}/${path}?as=${AS}`, { waitUntil: "domcontentloaded" });
-  await settle(page, dialogs);
+  await settle(page, dialogs, path);
+  if (path === "organizer-settings.html") await checkSettingsTabs(page);
 
   // Pass one: the page as it opens.
   const first = await pressEach(page, path, { dialogs });
@@ -289,10 +322,16 @@ async function auditPage(browser, path) {
 }
 
 (async () => {
+  const response = await fetch(`${API}/clubs`, {
+    headers: { Authorization: `Bearer dev:${AS}` },
+  });
+  if (!response.ok) throw new Error(`GET /clubs returned ${response.status}`);
+  const club = (await response.json()).find((entry) => entry.name === "測試球隊（seed）");
+  if (!club) throw new Error("Run uv run python scripts/seed_dev.py first.");
   const browser = await chromium.launch({ channel: "msedge" });
   let problems = 0;
   for (const path of PAGES) {
-    const r = await auditPage(browser, path).catch((e) => ({
+    const r = await auditPage(browser, path, club.id).catch((e) => ({
       path,
       pressed: 0,
       dead: [],
