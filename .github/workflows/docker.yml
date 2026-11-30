@@ -1,0 +1,55 @@
+name: Docker
+
+# Proves the Dockerfile and compose.yaml work: builds the image, starts the
+# whole app against a throwaway Postgres, migrates it, seeds it through the
+# API and asks each part for a page. Runs only when something the image is
+# built from changes; touches no real database.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - compose.yaml
+      - pyproject.toml
+      - uv.lock
+      - alembic.ini
+      - "alembic/**"
+      - "src/**"
+      - scripts/seed_dev.py
+      - .github/workflows/docker.yml
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and start
+        run: docker compose up --build --detach --wait --wait-timeout 180
+
+      - name: The API answers
+        run: |
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/health)" = 200
+          # Signed out is refused, which proves the route is there.
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/clubs)" = 401
+
+      - name: Seed through the API
+        run: docker compose exec -T api python scripts/seed_dev.py > /dev/null
+
+      - name: The pages are served
+        run: test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:5500/member.html)" = 200
+
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs --tail 80 api db
+
+      - name: Stop
+        if: always()
+        run: docker compose down --volumes

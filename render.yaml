@@ -1,0 +1,27 @@
+# A Render Blueprint for a new deployment of the API, built from the
+# Dockerfile. Render: New > Blueprint, then enter the values it asks for.
+#
+# Deploys are triggered by CI (the deploy hook in .github/workflows/ci.yml),
+# after it has migrated the database, so Render does not deploy on push.
+# The free plan cannot run a pre-deploy command, which is why migrating is
+# CI's job. See docs/deploy.md.
+
+services:
+  - type: web
+    name: volleyflow
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /health
+    autoDeployTrigger: "off"
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: LINE_CHANNEL_ACCESS_TOKEN
+        sync: false
+      - key: LINE_LIFF_CHANNEL_ID
+        sync: false
+      - key: DEVELOPER_LINE_USER_ID
+        sync: false
+      - key: INVITE_TOKEN_SECRET
+        generateValue: true

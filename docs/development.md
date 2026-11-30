@@ -1,7 +1,9 @@
 # Development
 
 Everything needed to run VolleyFlow on your own machine. The README has
-the short version.
+the short version, and `compose.yaml` runs all of it — API, Postgres and
+pages — with `docker compose up --build --detach --wait`. The rest of
+this page is the same without Docker.
 
 ## Prerequisites
 

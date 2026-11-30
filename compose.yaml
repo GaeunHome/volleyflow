@@ -1,0 +1,58 @@
+# The whole app on one machine, with a local Postgres instead of Neon:
+#
+#   docker compose up --build --detach --wait
+#   docker compose exec api python scripts/seed_dev.py
+#
+# then open http://localhost:5500/member.html?as=周恆
+#
+# Local sign-in (?as=<name>) is on, so this is for development only.
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: volleyflow
+      POSTGRES_PASSWORD: volleyflow
+      POSTGRES_DB: volleyflow
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "volleyflow"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  api:
+    build: .
+    environment:
+      DATABASE_URL: postgresql://volleyflow:volleyflow@db:5432/volleyflow
+      VOLLEYFLOW_DEV_LOGIN: "1"
+      # Placeholders for the two settings production holds real values for.
+      DEVELOPER_LINE_USER_ID: dev:開發者
+      INVITE_TOKEN_SECRET: dev-local-secret
+    # Migrations run on every start; on an up-to-date database they do nothing.
+    command: sh -c "alembic upgrade head && exec uvicorn volleyflow.api.main:app --host 0.0.0.0 --port 8000"
+    ports:
+      - "8000:8000"
+    volumes:
+      # The seed script talks to the API over HTTP, from inside the container.
+      - ./scripts:/app/scripts:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  web:
+    image: python:3.12-slim
+    command: python -m http.server 5500 --directory /srv
+    ports:
+      - "5500:5500"
+    volumes:
+      - ./frontend:/srv:ro
+
+volumes:
+  db-data:

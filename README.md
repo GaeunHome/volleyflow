@@ -114,8 +114,20 @@ are specified in [docs/billing-rules.md](docs/billing-rules.md).
 
 ## Getting started
 
-Requires Python 3.12+, [uv](https://docs.astral.sh/uv/), Node.js 20+ and
-a PostgreSQL database.
+The quickest way, with [Docker](https://docs.docker.com/get-docker/): the
+API, a local Postgres and the pages, with sample data.
+
+```bash
+git clone https://github.com/marksu1104/volleyflow.git
+cd volleyflow
+docker compose up --build --detach --wait
+docker compose exec api python scripts/seed_dev.py
+```
+
+Then open <http://localhost:5500/member.html?as=周恆>; `docker compose down` stops it.
+
+Without Docker, it needs Python 3.12+, [uv](https://docs.astral.sh/uv/),
+Node.js 20+ and a PostgreSQL database:
 
 ```bash
 git clone https://github.com/marksu1104/volleyflow.git
@@ -146,8 +158,9 @@ uv run pytest                          # backend: about 680 tests
 node --test tests/frontend/*.test.js   # frontend logic: about 340 tests
 ```
 
-CI also runs ruff, mypy, import-linter, the tests that need a real
+CI also runs ruff, Biome, mypy, import-linter, the tests that need a real
 Postgres, and a check that the billing modules keep 100% line coverage.
+Another workflow builds the Docker image and starts the whole app with it.
 Browser checks with Playwright are run by hand; see
 [tests/visual/README.md](tests/visual/README.md).
 
@@ -169,7 +182,10 @@ Browser checks with Playwright are run by hand; see
 ├── alembic/            database migrations
 ├── scripts/            local development, backup and restore
 ├── tests/              pytest, frontend unit tests, browser checks
-└── docs/               billing rules, design decisions, development guide
+├── docs/               billing rules, design decisions, development, deployment
+├── Dockerfile          the API as a container image
+├── compose.yaml        the whole app on one machine
+└── render.yaml         a Render Blueprint for a new deployment
 ```
 
 ## Deployment
@@ -177,7 +193,8 @@ Browser checks with Playwright are run by hand; see
 Pushing to `main` runs CI, which applies any pending migrations to
 production and then triggers the Render deploy, in that order. The
 frontend deploys to GitHub Pages when anything under `frontend/`
-changes.
+changes. To run your own, on free tiers, see
+[docs/deploy.md](docs/deploy.md).
 
 ## License
 
