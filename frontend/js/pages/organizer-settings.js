@@ -398,7 +398,7 @@ async function loadClubRoster() {
   // money in view. Optional: the names are what matters.
   try {
     const balances = await (
-      await fetch(`${API_BASE}/clubs/${currentClubId()}/balances`, { headers: authHeader() })
+      await apiFetch(`${API_BASE}/clubs/${currentClubId()}/balances`, { headers: authHeader() })
     ).json();
     rosterBalances = new Map(balances.map((b) => [b.player_id, Number(b.balance)]));
     renderWizard();
@@ -914,7 +914,7 @@ function drawForecast() {
 }
 
 async function previewAcDates(seasonId, dates) {
-  const res = await fetch(`${API_BASE}/seasons/${seasonId}/air-conditioned-dates/preview`, {
+  const res = await apiFetch(`${API_BASE}/seasons/${seasonId}/air-conditioned-dates/preview`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...authHeader() },
     body: JSON.stringify({ dates }),

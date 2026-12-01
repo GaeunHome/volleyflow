@@ -3972,3 +3972,15 @@ conditioning booked. */
     transition: none;
   }
 }
+body.vf-access-denied > :not(#vf-access-denied) {
+  display: none !important;
+}
+
+#vf-access-denied {
+  padding: 1rem;
+}
+
+#vf-access-denied button {
+  display: block;
+  margin-top: 1rem;
+}

@@ -104,6 +104,28 @@ function setHasSeason(hasSeason) {
 
 const ledgerLoad = staleGuard();
 
+onAccessDenied(() => {
+  ledgerLoad.take();
+  currentSeason = null;
+  settlementRequest = null;
+  balances = {};
+  closingCash.clear();
+  clearClosingPreview();
+  setHasSeason(false);
+  closeHistory();
+  closeFeeNotice();
+  for (const id of [
+    "fee-list",
+    "dropin-list",
+    "closing-list",
+    "history-list",
+    "notice-list",
+    "notice-sample",
+  ]) {
+    document.getElementById(id).innerHTML = "";
+  }
+});
+
 /** Changing club or season: the old figures come down at once and 載入中
  * shows until the new season paints. Taking a ticket drops any paint
  * still due for the old season.
@@ -158,7 +180,9 @@ async function loadLedger(seasonId) {
     // Started alongside the balances; the two are independent.
     const settlementReady = fetchSettlement(season);
     settlementRequest = settlementReady;
-    await loadBalances(currentSeason);
+    await loadBalances(season, (rows) => {
+      if (ledgerLoad.current(ticket)) applyBalances(rows);
+    });
     if (!ledgerLoad.current(ticket)) return;
     // The page goes up without waiting for the settlement preview, which
     // only 季末結算 uses.
@@ -185,7 +209,7 @@ let settlementRequest = null;
 async function fetchSettlement(season) {
   if (season.settled_at !== null) return null;
   try {
-    const res = await fetch(`${API_BASE}/seasons/${season.id}/settlement`, {
+    const res = await apiFetch(`${API_BASE}/seasons/${season.id}/settlement`, {
       headers: authHeader(),
     });
     return res.ok ? await res.json() : null;
@@ -199,15 +223,12 @@ async function fetchSettlement(season) {
  */
 async function loadBalances(season, apply) {
   const use = apply || applyBalances;
-  try {
-    await getJsonSWR(
-      `${API_BASE}/clubs/${currentClubId()}/balances?season_id=${season.id}`,
-      (rows) => use(rows),
-      { headers: authHeader() }
-    );
-  } catch (e) {
-    use([]);
-  }
+  await getJsonSWR(
+    `${API_BASE}/clubs/${currentClubId()}/balances?season_id=${season.id}`,
+    (rows) => use(rows),
+    { headers: authHeader() },
+    { freshOnly: true }
+  );
 }
 
 /** Sets the rows every figure comes from; separate from the fetch so tests
@@ -228,11 +249,16 @@ const refreshBalancesQuietly = coalescedRefresh(async () => {
   const optimistic = JSON.stringify(balances);
   const ticket = ledgerLoad.take();
   let changed = false;
-  await loadBalances(currentSeason, (rows) => {
-    if (!ledgerLoad.current(ticket) || localRevision() !== askedAt) return;
-    applyBalances(rows);
-    changed = JSON.stringify(balances) !== optimistic;
-  });
+  try {
+    await loadBalances(currentSeason, (rows) => {
+      if (!ledgerLoad.current(ticket) || localRevision() !== askedAt) return;
+      applyBalances(rows);
+      changed = JSON.stringify(balances) !== optimistic;
+    });
+  } catch (e) {
+    // Keep the existing view on a transport failure. Access refusals clear it.
+    return;
+  }
   if (changed) renderTabsFromBalances();
 });
 
@@ -432,7 +458,7 @@ async function openHistory(playerId) {
   list.innerHTML = '<div class="empty">載入中…</div>';
   document.getElementById("history-backdrop").hidden = false;
   try {
-    const res = await fetch(`${API_BASE}/clubs/${currentClubId()}/players/${playerId}/ledger`, {
+    const res = await apiFetch(`${API_BASE}/clubs/${currentClubId()}/players/${playerId}/ledger`, {
       headers: authHeader(),
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -658,7 +684,7 @@ async function openFeeNotice() {
   skipped.textContent = `另有 ${state.withoutLine} 位未使用 LINE，不傳送。`;
   document.getElementById("notice-backdrop").hidden = false;
   try {
-    const res = await fetch(`${API_BASE}/seasons/${currentSeason.id}/fee-notice`, {
+    const res = await apiFetch(`${API_BASE}/seasons/${currentSeason.id}/fee-notice`, {
       headers: authHeader(),
     });
     if (!res.ok) throw new Error(`伺服器回應 ${res.status}`);

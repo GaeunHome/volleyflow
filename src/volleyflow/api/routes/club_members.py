@@ -11,11 +11,12 @@ from fastapi import (
     Query,
     status,
 )
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from volleyflow.api.dependencies import get_db
 from volleyflow.api.routes._audit import _audit
+from volleyflow.api.routes._locks import _lock_club_seasons
 from volleyflow.api.routes._people import (
     _MY_GUESTS_LIMIT,
     _gender,
@@ -195,6 +196,41 @@ def add_club_guest(
     )
 
 
+def _has_other_club_relationships(
+    db: Session, club_id: int, player_ids: tuple[int, int]
+) -> bool:
+    other_seasons = db.query(SeasonRow.id).filter(SeasonRow.club_id != club_id)
+    other_games = db.query(GameRow.id).filter(GameRow.season_id.in_(other_seasons))
+    return any(
+        query.first() is not None
+        for query in (
+            db.query(ClubMemberRow.player_id).filter(
+                ClubMemberRow.player_id.in_(player_ids),
+                ClubMemberRow.club_id != club_id,
+            ),
+            db.query(LedgerEntryRow.id).filter(
+                LedgerEntryRow.player_id.in_(player_ids),
+                LedgerEntryRow.club_id != club_id,
+            ),
+            db.query(SeasonMemberRow.player_id).filter(
+                SeasonMemberRow.player_id.in_(player_ids),
+                SeasonMemberRow.season_id.in_(other_seasons),
+            ),
+            db.query(AbsenceRow.id).filter(
+                AbsenceRow.player_id.in_(player_ids),
+                AbsenceRow.game_id.in_(other_games),
+            ),
+            db.query(DropInRow.id).filter(
+                or_(
+                    DropInRow.player_id.in_(player_ids),
+                    DropInRow.brought_by_player_id.in_(player_ids),
+                ),
+                DropInRow.game_id.in_(other_games),
+            ),
+        )
+    )
+
+
 @router.post("/clubs/{club_id}/players/{player_id}/link", response_model=MemberOut)
 def link_player(
     club_id: int,
@@ -214,12 +250,31 @@ def link_player(
     _get_club_or_404(db, club_id)
     _require_organizer(db, club_id, current_player)
 
-    target = _get_player_or_404(db, player_id)
-    source = _get_player_or_404(db, payload.line_player_id)
+    season_ids = [season.id for season in _lock_club_seasons(db, club_id)]
+    player_ids = (player_id, payload.line_player_id)
+    players = {
+        player.id: player
+        for player in db.query(PlayerRow)
+        .filter(PlayerRow.id.in_(player_ids))
+        .order_by(PlayerRow.id)
+        .populate_existing()
+        .with_for_update()
+    }
+    for missing in player_ids:
+        if missing not in players:
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND, f"No player with id {missing}"
+            )
+    target, source = (players[pid] for pid in player_ids)
     if target.id == source.id:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Those are the same player")
     _require_club_member(db, club_id, target.id)
     _require_club_member(db, club_id, source.id)
+    if _has_other_club_relationships(db, club_id, player_ids):
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "Cannot link players with records in another club",
+        )
 
     if target.line_user_id is not None:
         raise HTTPException(
@@ -256,17 +311,20 @@ def link_player(
     db.flush()
 
     # Guests they brought move with them: the two rows are one person.
-    db.query(DropInRow).filter(DropInRow.brought_by_player_id == source.id).update(
-        {DropInRow.brought_by_player_id: target.id}, synchronize_session=False
-    )
+    club_games = db.query(GameRow.id).filter(GameRow.season_id.in_(season_ids))
+    db.query(DropInRow).filter(
+        DropInRow.brought_by_player_id == source.id, DropInRow.game_id.in_(club_games)
+    ).update({DropInRow.brought_by_player_id: target.id}, synchronize_session=False)
     # Queue places carry no money, so they are dropped rather than blocking
     # the link.
     db.query(DropInRow).filter(
-        DropInRow.player_id == source.id, DropInRow.status == QUEUED
+        DropInRow.player_id == source.id,
+        DropInRow.status == QUEUED,
+        DropInRow.game_id.in_(club_games),
     ).delete(synchronize_session=False)
-    db.query(ClubMemberRow).filter(ClubMemberRow.player_id == source.id).delete(
-        synchronize_session=False
-    )
+    db.query(ClubMemberRow).filter(
+        ClubMemberRow.club_id == club_id, ClubMemberRow.player_id == source.id
+    ).delete(synchronize_session=False)
     db.flush()
     db.delete(source)
     db.commit()
@@ -324,6 +382,7 @@ def merge_players(
     """
     _get_club_or_404(db, club_id)
     _require_organizer(db, club_id, current_player)
+    season_ids = [season.id for season in _lock_club_seasons(db, club_id)]
     keep = _get_player_or_404(db, player_id)
     duplicate = _get_player_or_404(db, payload.duplicate_id)
     if keep.id == duplicate.id:
@@ -342,9 +401,6 @@ def merge_players(
             "Only a name typed in by hand can be merged into someone else",
         )
 
-    season_ids = [
-        s for (s,) in db.query(SeasonRow.id).filter(SeasonRow.club_id == club_id)
-    ]
     game_ids = [
         g for (g,) in db.query(GameRow.id).filter(GameRow.season_id.in_(season_ids))
     ]

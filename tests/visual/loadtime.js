@@ -21,6 +21,12 @@ const auth = {
   "Content-Type": "application/json",
 };
 
+const accessDeniedReady = `(() => {
+  const notice = document.querySelector("#vf-access-denied");
+  return notice?.firstChild?.textContent.trim() === "您目前沒有權限檢視此頁面" &&
+    notice.getBoundingClientRect().height > 0;
+})()`;
+
 // Each page's "there is something real on screen" test, taken from the
 // line in that page's own source that reveals its content — not guessed
 // from the markup. A proxy that a cached copy satisfies is correct here:
@@ -74,17 +80,17 @@ const PAGES = [
     file: "developer.html",
     what: "後台總覽",
     // Count the figures or the permission message after the API answers.
-    ready: `(() => { const k = document.getElementById("kpis");
+    ready: `${accessDeniedReady} || (() => { const k = document.getElementById("kpis");
       const title = document.querySelector("#overview .empty-state h3")?.textContent;
       return !!(k?.querySelector(".kpi-num") && !k.querySelector(".spinner")) ||
-        title === "沒有查看權限" || title === "尚未設定"; })()`,
+        title === "尚未設定"; })()`,
   },
   {
     file: "reports.html",
     what: "問題回報",
-    ready: `(() => { const title = document.querySelector("#reports .empty-state h3")?.textContent;
+    ready: `${accessDeniedReady} || (() => { const title = document.querySelector("#reports .empty-state h3")?.textContent;
       return !!document.querySelector("#reports .report") ||
-        ["沒有查看權限", "尚未設定", "目前沒有回報"].includes(title); })()`,
+        ["尚未設定", "目前沒有回報"].includes(title); })()`,
   },
 ];
 

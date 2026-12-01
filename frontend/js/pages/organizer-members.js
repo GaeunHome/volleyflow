@@ -50,7 +50,7 @@ function showMembersError(message) {
 }
 
 async function readPageJson(path) {
-  const response = await fetch(`${API_BASE}${path}`, {
+  const response = await apiFetch(`${API_BASE}${path}`, {
     headers: authHeader(),
     cache: "no-store",
   });

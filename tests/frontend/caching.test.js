@@ -6,10 +6,10 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { load, makeSelect, makeElement } = require("./harness.js");
+const { load, loadSignedIn, makeSelect, makeElement } = require("./harness.js");
 
 test("with nothing cached, the network's answer is what renders", async () => {
-  const { getJsonSWR } = load();
+  const { getJsonSWR } = await loadSignedIn();
   globalThis.fetch = async () => ({ ok: true, json: async () => ({ v: 1 }) });
   const seen = [];
   await getJsonSWR("/x", (d) => seen.push(d));
@@ -17,7 +17,7 @@ test("with nothing cached, the network's answer is what renders", async () => {
 });
 
 test("an unchanged answer doesn't repaint the screen a second time", async () => {
-  const { getJsonSWR } = load();
+  const { getJsonSWR } = await loadSignedIn();
   globalThis.fetch = async () => ({ ok: true, json: async () => ({ v: 1 }) });
   await getJsonSWR("/x", () => {});
   const seen = [];
@@ -26,7 +26,7 @@ test("an unchanged answer doesn't repaint the screen a second time", async () =>
 });
 
 test("a changed answer paints the stale copy first, then the fresh one", async () => {
-  const { getJsonSWR } = load();
+  const { getJsonSWR } = await loadSignedIn();
   globalThis.fetch = async () => ({ ok: true, json: async () => ({ v: 1 }) });
   await getJsonSWR("/x", () => {});
   globalThis.fetch = async () => ({ ok: true, json: async () => ({ v: 2 }) });
@@ -39,7 +39,7 @@ test("only the fresh copy is allowed to be authoritative", async () => {
   // The flag exists so that irreversible decisions — forgetting a
   // remembered club because there are none — key off the server's word
   // and not off a stale guess.
-  const { getJsonSWR } = load();
+  const { getJsonSWR } = await loadSignedIn();
   globalThis.fetch = async () => ({ ok: true, json: async () => ({ v: 1 }) });
   await getJsonSWR("/x", () => {});
   globalThis.fetch = async () => ({ ok: true, json: async () => ({ v: 2 }) });
@@ -49,7 +49,7 @@ test("only the fresh copy is allowed to be authoritative", async () => {
 });
 
 test("offline with a cached copy keeps working", async () => {
-  const { getJsonSWR } = load();
+  const { getJsonSWR } = await loadSignedIn();
   globalThis.fetch = async () => ({ ok: true, json: async () => ({ v: 1 }) });
   await getJsonSWR("/x", () => {});
   globalThis.fetch = async () => {
@@ -61,7 +61,7 @@ test("offline with a cached copy keeps working", async () => {
 });
 
 test("offline with nothing cached throws, so the page can say so", async () => {
-  const { getJsonSWR } = load();
+  const { getJsonSWR } = await loadSignedIn();
   globalThis.fetch = async () => {
     throw new Error("offline");
   };
@@ -69,16 +69,18 @@ test("offline with nothing cached throws, so the page can say so", async () => {
 });
 
 test("an HTTP error is never cached as if it were data", async () => {
-  const { getJsonSWR, readCache } = load();
+  const { getJsonSWR, readCache } = await loadSignedIn();
   globalThis.fetch = async () => ({ ok: false, statusText: "500", json: async () => ({}) });
   await assert.rejects(() => getJsonSWR("/boom", () => {}));
   assert.equal(readCache("/boom"), null);
 });
 
-test("a write clears cached reads without touching anything else", () => {
-  const { writeCache, readCache, clearResponseCache } = load();
+test("a write clears cached reads without touching anything else", async () => {
+  const { writeCache, readCache, clearResponseCache } = await loadSignedIn();
   writeCache("/a", { x: 1 });
   writeCache("/b", { y: 2 });
+  assert.deepEqual(readCache("/a"), { x: 1 });
+  assert.deepEqual(readCache("/b"), { y: 2 });
   localStorage.setItem("vf_club", "3");
   clearResponseCache();
   assert.equal(readCache("/a"), null);
@@ -90,7 +92,7 @@ test("a stale empty club list doesn't forget a club that still exists", async ()
   // The bug this guards: painting from a cached "no clubs" and taking
   // that as licence to delete the remembered club and season, which the
   // server was about to contradict.
-  const { initClubAndSeasonPickers, writeCache, currentClubId } = load();
+  const { initClubAndSeasonPickers, writeCache, currentClubId } = await loadSignedIn();
   writeCache("http://x/clubs", []);
   localStorage.setItem("vf_club", "3");
   localStorage.setItem("vf_org_season", "9");
@@ -128,7 +130,7 @@ test("a cached club list without the chosen club does not replace it", async () 
   // The developer page's 管理 remembers a club the cached list predates.
   // Painting from the cache picked the first club and remembered that,
   // so by the time the full list arrived the choice was already gone.
-  const { initClubAndSeasonPickers, writeCache, currentClubId } = load();
+  const { initClubAndSeasonPickers, writeCache, currentClubId } = await loadSignedIn();
   writeCache("http://x/clubs", [{ id: 1, name: "自己的" }]);
   localStorage.setItem("vf_club", "5");
   globalThis.fetch = async (url) => ({

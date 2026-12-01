@@ -24,6 +24,7 @@ from volleyflow.api.routes._people import (
     get_current_player,
 )
 from volleyflow.api.schemas import (
+    MAX_STORED_DOLLARS,
     AirConditioningUpdate,
     GameCancel,
     GameOut,
@@ -35,9 +36,15 @@ from volleyflow.db.models import (
     SeasonRow,
 )
 from volleyflow.notify.reminders import notify_game_cancelled
+from volleyflow.pricing import PricingError
 from volleyflow.schedule import GameStatus
 
 router = APIRouter()
+
+
+def _check_venue_cost_limit(total: Decimal) -> None:
+    if total > MAX_STORED_DOLLARS:
+        raise PricingError("Season venue cost exceeds the storage limit")
 
 
 @router.post("/games/{game_id}/cancel", response_model=GameOut)
@@ -73,6 +80,7 @@ def cancel_game(
     # was paid for.
     if payload.refunded and game.venue_cost_delta != 0:
         season.total_venue_cost -= game.venue_cost_delta
+        _check_venue_cost_limit(season.total_venue_cost)
         game.venue_cost_delta = Decimal("0")
     db.flush()
     if payload.refunded:
@@ -124,6 +132,7 @@ def set_game_air_conditioning(
 
     game.air_conditioned = payload.air_conditioned
     season.total_venue_cost += delta
+    _check_venue_cost_limit(season.total_venue_cost)
     db.flush()
     _sync_season_fee_ledger(db, season)
     _audit(
@@ -193,6 +202,7 @@ def update_game(
                 )
             game.venue_cost_delta = new_delta
             season.total_venue_cost += moved
+            _check_venue_cost_limit(season.total_venue_cost)
             repriced = True
 
     new_date = fields.get("date")
@@ -219,12 +229,7 @@ def update_game(
 
     if repriced:
         db.flush()
-        # Surcharges and deltas larger than the whole venue bill are a
-        # refusal, not a 500.
-        try:
-            _sync_season_fee_ledger(db, season)
-        except ValueError as exc:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+        _sync_season_fee_ledger(db, season)
 
     _audit(
         db,

@@ -69,6 +69,19 @@ from volleyflow.db.models import (
 router = APIRouter()
 
 
+def _load_attendance_for_write[Row: (AbsenceRow, DropInRow)](
+    db: Session, model: type[Row], row_id: int, label: str
+) -> tuple[Row, GameRow]:
+    game_id = db.query(model.game_id).filter(model.id == row_id).scalar()
+    if game_id is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"No {label} with id {row_id}")
+    game = _get_game_or_404(db, game_id)
+    row = db.get(model, row_id, populate_existing=True)
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"No {label} with id {row_id}")
+    return row, game
+
+
 @router.post("/absences", response_model=AbsenceOut)
 def record_absence(
     payload: AbsenceCreate,
@@ -159,15 +172,10 @@ def cancel_absence(
     keeps playing, and a named 代打 stays on as an ordinary drop-in.
     The change deadline still applies.
     """
-    absence = db.get(AbsenceRow, absence_id)
-    if absence is None:
-        raise HTTPException(
-            status.HTTP_404_NOT_FOUND, f"No absence with id {absence_id}"
-        )
+    absence, game = _load_attendance_for_write(db, AbsenceRow, absence_id, "absence")
     if absence.cancelled_at is not None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Already cancelled")
 
-    game = _get_game_or_404(db, absence.game_id)
     season = db.get(SeasonRow, game.season_id)
     assert season is not None
     _require_self_or_organizer(db, season.club_id, current_player, absence.player_id)
@@ -218,15 +226,10 @@ def set_substitute(
     reversed. Removing coverage altogether goes through
     /drop-ins/{id}/cancel, which does check the deadline.
     """
-    absence = db.get(AbsenceRow, absence_id)
-    if absence is None:
-        raise HTTPException(
-            status.HTTP_404_NOT_FOUND, f"No absence with id {absence_id}"
-        )
+    absence, game = _load_attendance_for_write(db, AbsenceRow, absence_id, "absence")
     if absence.cancelled_at is not None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "This absence was cancelled")
 
-    game = _get_game_or_404(db, absence.game_id)
     season = db.get(SeasonRow, game.season_id)
     assert season is not None
     _require_self_or_organizer(db, season.club_id, current_player, absence.player_id)
@@ -536,12 +539,11 @@ def leave_waitlist(
     """Gives up a place in the queue. The row is marked cancelled; no
     money moves, because a queued signup was never charged.
     """
-    entry = db.get(DropInRow, entry_id)
-    if entry is None or entry.status != QUEUED or entry.cancelled_at is not None:
+    entry, game = _load_attendance_for_write(db, DropInRow, entry_id, "waitlist entry")
+    if entry.status != QUEUED or entry.cancelled_at is not None:
         raise HTTPException(
             status.HTTP_404_NOT_FOUND, f"No waitlist entry with id {entry_id}"
         )
-    game = _get_game_or_404(db, entry.game_id)
     season = db.get(SeasonRow, game.season_id)
     assert season is not None  # game.season_id is a foreign key, always valid
     # Whoever queued a guest may take them back out.
@@ -571,14 +573,11 @@ def promote_from_waitlist(
     week). On a full game they must name who comes out, and both
     happen in one transaction.
     """
-    entry = db.get(DropInRow, entry_id)
-    if entry is None or entry.status != QUEUED or entry.cancelled_at is not None:
+    entry, game = _load_attendance_for_write(db, DropInRow, entry_id, "waitlist entry")
+    if entry.status != QUEUED or entry.cancelled_at is not None:
         raise HTTPException(
             status.HTTP_404_NOT_FOUND, f"No waitlist entry with id {entry_id}"
         )
-    # Locks the game, so a concurrent signup cannot take the slot decided on
-    # here.
-    game = _get_game_or_404(db, entry.game_id)
     season = db.get(SeasonRow, game.season_id)
     assert season is not None  # game.season_id is a foreign key, always valid
     _require_organizer(db, season.club_id, current_player)
@@ -636,16 +635,15 @@ def cancel_drop_in(
     db: Session = Depends(get_db),
     current_player: PlayerRow = Depends(get_current_player),
 ) -> DropInCancelOut:
-    drop_in = db.get(DropInRow, drop_in_id)
+    drop_in, game = _load_attendance_for_write(db, DropInRow, drop_in_id, "drop-in")
     # Queued signups are left through /waitlist/{id}/cancel.
-    if drop_in is None or drop_in.status != PLAYING:
+    if drop_in.status != PLAYING:
         raise HTTPException(
             status.HTTP_404_NOT_FOUND, f"No drop-in with id {drop_in_id}"
         )
     if drop_in.cancelled_at is not None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Already cancelled")
 
-    game = _get_game_or_404(db, drop_in.game_id)
     season = db.get(SeasonRow, game.season_id)
     assert season is not None
     _require_may_cancel_drop_in(db, drop_in, season, current_player)

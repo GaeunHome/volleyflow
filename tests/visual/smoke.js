@@ -101,15 +101,19 @@ const SNAPSHOT = `(() => {
  * outstanding to this project's own API, and the controls have stopped
  * appearing. */
 async function settle(page, traffic, path) {
-  if (path === "reports.html") {
-    // This page has too few buttons for the generic readiness check.
-    const reports = page.locator("#reports");
-    await reports
-      .getByRole("heading", { name: /^(沒有查看權限|尚未設定|目前沒有回報)$/ })
-      .or(reports.locator(".report"))
-      .first()
-      .waitFor();
-    return;
+  if (path === "reports.html" || path === "developer.html") {
+    const denied = page.locator("#vf-access-denied:visible", {
+      hasText: "您目前沒有權限檢視此頁面",
+    });
+    const ready =
+      path === "reports.html"
+        ? page.locator("#reports:visible").locator(".report:visible")
+        : page.locator("#kpis .kpi-num:visible");
+    const empty = page
+      .locator(path === "reports.html" ? "#reports" : "#overview")
+      .getByRole("heading", { name: /^(尚未設定|目前沒有回報)$/ });
+    await denied.or(ready).or(empty).first().waitFor();
+    if (path === "reports.html" || (await denied.isVisible()) || (await empty.isVisible())) return;
   }
   let stable = 0;
   let last = -1;

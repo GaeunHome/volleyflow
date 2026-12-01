@@ -20,7 +20,11 @@ def client(
     db_session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[TestClient]:
     def override_get_db() -> Iterator[Session]:
-        yield db_session
+        try:
+            yield db_session
+        except Exception:
+            db_session.rollback()
+            raise
 
     # Real LINE ID token verification means a real network call to LINE —
     # not available in tests. Faked as the identity function: a test

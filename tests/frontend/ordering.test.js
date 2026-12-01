@@ -6,7 +6,14 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { installGlobals, load, makeElement, scriptsOf, sourceOf } = require("./harness.js");
+const {
+  installGlobals,
+  load,
+  loadSignedIn,
+  makeElement,
+  scriptsOf,
+  sourceOf,
+} = require("./harness.js");
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const after = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -350,7 +357,7 @@ test("identifying yourself does not throw the response cache away", async () => 
   // any cached read returns. Clearing there emptied the cache before a
   // single cached read could be served, every time — measured at 1.9s to
   // first content on a warm load, against 0.56s once this stopped.
-  const { postJson, getJsonSWR } = load();
+  const { postJson, getJsonSWR } = await loadSignedIn();
   globalThis.fetch = async () => ({ ok: true, json: async () => ({ v: 1 }) });
   await getJsonSWR("/seasons/1", () => {});
 

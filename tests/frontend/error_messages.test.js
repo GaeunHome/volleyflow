@@ -21,6 +21,12 @@ function isChinese(text) {
 // matching any more falls back to the "操作失敗（…）" wrapper, which
 // still contains English but no longer speaks Chinese *about* it.
 const KNOWN_MESSAGES = [
+  "Cannot link players with records in another club",
+  "Payment token is already in use",
+  "Payment season does not match the game",
+  "A game's venue cost would be negative",
+  "Season venue cost exceeds the storage limit",
+  "Season fee exceeds the storage limit",
   "Already a member of this club",
   "Already a member of this season",
   "Not a member of this club",

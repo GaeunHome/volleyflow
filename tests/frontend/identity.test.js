@@ -86,7 +86,7 @@ test("a write with a spent token is never sent — the session restarts", async 
   assert.deepEqual(calls, ["logout", "reload"]);
 });
 
-test("a refusal for an expired token restarts the session", async () => {
+test("test_write_with_rejected_line_token_restarts_the_session", async () => {
   // The case the freshness check can't see coming: the server's clock and
   // the phone's disagree, or the token expired between check and arrival.
   const { postJson } = load();
@@ -101,6 +101,7 @@ test("a refusal for an expired token restarts the session", async () => {
   await assert.rejects(postJson("http://api", "/clubs", { name: "x" }));
 
   assert.deepEqual(calls, ["logout", "reload"]);
+  assert.equal(document.body.classList.contains("vf-access-denied"), false);
 });
 
 test("a person the server has forgotten is re-identified, not signed out", async () => {
@@ -159,10 +160,19 @@ test("it restarts at most once in a few minutes, rather than reload forever", as
 test("a cached read no longer hides an expired session", async () => {
   // Swallowing the refusal would keep showing the old copy: no error,
   // just data that quietly stops changing.
-  const { getJsonSWR, writeCache } = load();
+  const { getJsonSWR, initLiffIdentity, readCache, writeCache } = load();
   const calls = watch();
-  globalThis.liff = liffWithToken(HOUR, calls);
-  writeCache("http://api/seasons/1", { id: 1 });
+  const liff = liffWithToken(HOUR, calls);
+  globalThis.liff = {
+    ...liff,
+    init: async () => {},
+    getDecodedIDToken: () => ({ ...liff.getDecodedIDToken(), sub: "Veylo" }),
+    getProfile: async () => ({ displayName: "Veylo" }),
+  };
+  await initLiffIdentity("http://api", "test");
+  const url = "http://api/seasons/1";
+  writeCache(url, { id: 1 });
+  assert.deepEqual(readCache(url), { id: 1 });
   globalThis.fetch = async () => ({
     ok: false,
     status: 401,
@@ -170,7 +180,10 @@ test("a cached read no longer hides an expired session", async () => {
     json: async () => ({ detail: "LINE rejected this ID token" }),
   });
 
-  await getJsonSWR("http://api/seasons/1", () => {});
+  await assert.rejects(
+    getJsonSWR(url, () => {}),
+    { status: 401 }
+  );
 
   assert.deepEqual(calls, ["logout", "reload"]);
 });

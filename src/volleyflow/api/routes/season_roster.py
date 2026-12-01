@@ -23,6 +23,7 @@ from volleyflow.api.routes._attendance import (
     _retired_absence_game_ids,
 )
 from volleyflow.api.routes._audit import _audit, _audit_attendance
+from volleyflow.api.routes._locks import _lock_season
 from volleyflow.api.routes._money import (
     _sync_member_season_fee_ledger,
 )
@@ -73,11 +74,7 @@ def add_member(
     there room?" and writes based on both, so two overlapping requests
     must not both pass.
     """
-    season = (
-        db.query(SeasonRow).filter(SeasonRow.id == season_id).with_for_update().first()
-    )
-    if season is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"No season with id {season_id}")
+    season = _lock_season(db, season_id)
     _require_organizer(db, season.club_id, current_player)
     if season.settled_at is not None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Season is already settled")
@@ -226,11 +223,7 @@ def remove_member(
     # Locked like add_member: removing somebody offers their places to the
     # queue, and two overlapping removals must not promote the same person
     # twice.
-    season = (
-        db.query(SeasonRow).filter(SeasonRow.id == season_id).with_for_update().first()
-    )
-    if season is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"No season with id {season_id}")
+    season = _lock_season(db, season_id)
     _require_organizer(db, season.club_id, current_player)
     if season.settled_at is not None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Season is already settled")

@@ -2,6 +2,7 @@
 
 from datetime import date
 from decimal import Decimal
+from sqlite3 import SQLITE_CONSTRAINT_UNIQUE
 
 from fastapi import (
     APIRouter,
@@ -18,7 +19,9 @@ from volleyflow.api.conversion import (
     player_from_row,
 )
 from volleyflow.api.dependencies import get_db
+from volleyflow.api.routes._attendance import _get_game_or_404
 from volleyflow.api.routes._audit import _audit
+from volleyflow.api.routes._locks import _lock_season
 from volleyflow.api.routes._money import _counts_up_to, _drop_in_share, _seasons_up_to
 from volleyflow.api.routes._people import (
     _get_club_or_404,
@@ -48,6 +51,46 @@ from volleyflow.ledger import EntryType, balance
 router = APIRouter()
 
 
+def _payment_replay(
+    db: Session,
+    club_id: int,
+    player_id: int,
+    season_id: int | None,
+    payload: PaymentCreate,
+) -> LedgerEntryOut | None:
+    existing = (
+        db.query(LedgerEntryRow)
+        .filter_by(
+            client_token=payload.client_token,
+            club_id=club_id,
+            player_id=player_id,
+            entry_type=EntryType.PAYMENT,
+        )
+        .first()
+    )
+    if existing is None:
+        return None
+    if (existing.amount, existing.season_id, existing.game_id, existing.note) != (
+        payload.amount,
+        season_id,
+        payload.game_id,
+        payload.note,
+    ):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Payment token is already in use")
+    return LedgerEntryOut.model_validate(existing, from_attributes=True)
+
+
+def _is_client_token_conflict(error: IntegrityError) -> bool:
+    original = error.orig
+    return (
+        getattr(getattr(original, "diag", None), "constraint_name", None)
+        == "uq_ledger_entries_client_token"
+    ) or (
+        getattr(original, "sqlite_errorcode", None) == SQLITE_CONSTRAINT_UNIQUE
+        and str(original) == "UNIQUE constraint failed: ledger_entries.client_token"
+    )
+
+
 @router.post(
     "/clubs/{club_id}/players/{player_id}/payments", response_model=LedgerEntryOut
 )
@@ -75,14 +118,32 @@ def record_payment(
             raise HTTPException(
                 status.HTTP_404_NOT_FOUND, f"No game with id {payload.game_id}"
             )
+        if season_id is not None and season_id != night_season.id:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST, "Payment season does not match the game"
+            )
         season_id = night_season.id
-        night = game
+        night = _get_game_or_404(db, payload.game_id)
+    elif season_id is not None:
+        season = db.get(SeasonRow, season_id)
+        if season is None or season.club_id != club_id:
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND, f"No season with id {season_id}"
+            )
+        _lock_season(db, season_id)
+
+    if payload.client_token is not None:
+        replay = _payment_replay(db, club_id, player_id, season_id, payload)
+        if replay is not None:
+            return replay
+
+    if night is not None:
         # Only from somebody on court that night, never from a queued
         # signup.
         on_court = (
             db.query(DropInRow.id)
             .filter(
-                DropInRow.game_id == payload.game_id,
+                DropInRow.game_id == night.id,
                 DropInRow.player_id == player_id,
                 DropInRow.playing(),
             )
@@ -92,25 +153,6 @@ def record_payment(
             raise HTTPException(
                 status.HTTP_400_BAD_REQUEST,
                 "That player isn't on court for that game",
-            )
-
-    # A repeated tap after a lost connection must not record the money
-    # twice: a token already seen returns the entry that exists.
-    if payload.client_token is not None:
-        already = (
-            db.query(LedgerEntryRow)
-            .filter(LedgerEntryRow.client_token == payload.client_token)
-            .first()
-        )
-        if already is not None:
-            return LedgerEntryOut(
-                id=already.id,
-                entry_type=already.entry_type,
-                amount=already.amount,
-                recorded_at=already.recorded_at,
-                season_id=already.season_id,
-                note=already.note,
-                game_id=already.game_id,
             )
 
     entry = LedgerEntryRow(
@@ -124,49 +166,30 @@ def record_payment(
         note=payload.note,
         client_token=payload.client_token,
     )
-    db.add(entry)
-    _audit(
-        db,
-        current_player,
-        "payment",
-        club_id,
-        subject_name=player.name,
-        amount=payload.amount,
-        detail=night.date.isoformat() if night is not None else None,
-    )
     try:
+        db.add(entry)
+        _audit(
+            db,
+            current_player,
+            "payment",
+            club_id,
+            subject_name=player.name,
+            amount=payload.amount,
+            detail=night.date.isoformat() if night is not None else None,
+        )
         db.commit()
-    except IntegrityError:
-        # Two copies of the same tap both passed the check; the index caught
-        # the second, and the payment is recorded either way.
-        db.rollback()
-        existing = (
-            db.query(LedgerEntryRow)
-            .filter(LedgerEntryRow.client_token == payload.client_token)
-            .first()
-        )
-        if existing is None:
+    except IntegrityError as exc:
+        if payload.client_token is None or not _is_client_token_conflict(exc):
             raise
-        return LedgerEntryOut(
-            id=existing.id,
-            entry_type=existing.entry_type,
-            amount=existing.amount,
-            recorded_at=existing.recorded_at,
-            season_id=existing.season_id,
-            note=existing.note,
-            game_id=existing.game_id,
-        )
+        db.rollback()
+        replay = _payment_replay(db, club_id, player_id, season_id, payload)
+        if replay is None:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "Payment token is already in use"
+            ) from None
+        return replay
     db.refresh(entry)
-
-    return LedgerEntryOut(
-        id=entry.id,
-        entry_type=entry.entry_type,
-        amount=entry.amount,
-        recorded_at=entry.recorded_at,
-        season_id=entry.season_id,
-        note=entry.note,
-        game_id=entry.game_id,
-    )
+    return LedgerEntryOut.model_validate(entry, from_attributes=True)
 
 
 @router.get("/clubs/{club_id}/balances", response_model=list[PlayerBalanceOut])
@@ -375,6 +398,8 @@ def reverse_payment(
     if entry is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No such ledger entry")
     _require_organizer(db, entry.club_id, current_player)
+    if entry.season_id is not None:
+        _lock_season(db, entry.season_id)
     if entry.entry_type is not EntryType.PAYMENT or entry.reverses_entry_id is not None:
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST, "Only a payment or refund can be undone"

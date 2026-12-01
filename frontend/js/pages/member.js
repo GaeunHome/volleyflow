@@ -274,12 +274,16 @@ async function fillClubNextGame(clubId) {
   if (!el) return;
   try {
     const headers = authHeader();
-    const seasons = await (await fetch(`${API_BASE}/clubs/${clubId}/seasons`, { headers })).json();
+    const seasons = await (
+      await apiFetch(`${API_BASE}/clubs/${clubId}/seasons`, { headers })
+    ).json();
     if (!Array.isArray(seasons) || !seasons.length) {
       el.textContent = "尚未排定場次";
       return;
     }
-    const season = await (await fetch(`${API_BASE}/seasons/${seasons[0].id}`, { headers })).json();
+    const season = await (
+      await apiFetch(`${API_BASE}/seasons/${seasons[0].id}`, { headers })
+    ).json();
 
     // Local date: toISOString() would give the UTC date.
     const now = new Date();

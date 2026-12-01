@@ -371,7 +371,7 @@ function openClub(clubId) {
  * (a deploy still on its way) never holds up the others. */
 async function fillBlock(path, box, render) {
   try {
-    const res = await fetch(`${API_BASE}${path}`, { headers: authHeader() });
+    const res = await apiFetch(`${API_BASE}${path}`, { headers: authHeader() });
     if (!res.ok) throw new Error(res.statusText || String(res.status));
     render(await res.json());
   } catch (e) {
@@ -397,7 +397,7 @@ async function fillBlock(path, box, render) {
       box.innerHTML = signInFailureHtml(identified);
       return;
     }
-    const overviewReq = fetch(`${API_BASE}/developer/overview`, { headers: authHeader() });
+    const overviewReq = apiFetch(`${API_BASE}/developer/overview`, { headers: authHeader() });
 
     fillBlock("/developer/errors", errors, (rows) => {
       errors.innerHTML = errorsHtml(rows);

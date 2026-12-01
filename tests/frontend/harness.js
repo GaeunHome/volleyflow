@@ -128,7 +128,7 @@ function installGlobals() {
     // element, which toast() needs for appendChild and classList.
     createElement: (tag) => (tag === "select" ? makeSelect() : makeElement()),
     addEventListener() {},
-    body: { appendChild() {} },
+    body: makeElement(),
   };
   globalThis.location = { search: "", pathname: "/member.html", hash: "", href: "" };
   // Records rather than ignores, so a test can see what a page did to
@@ -185,8 +185,17 @@ function load(page, options = {}) {
   return { ...factory(), ...knobs };
 }
 
+async function loadSignedIn() {
+  const page = load();
+  Object.assign(globalThis.location, { hostname: "localhost", search: "?as=Veylo" });
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ id: 7 }) });
+  await page.initLiffIdentity("http://x", "test");
+  return page;
+}
+
 module.exports = {
   load,
+  loadSignedIn,
   pageScript,
   scriptsOf,
   sourceOf,

@@ -35,7 +35,7 @@ let me = null;
 async function showDeveloperReports() {
   document.getElementById("dev-reports").hidden = false;
   try {
-    const res = await fetch(`${API_BASE}/reports`, { headers: authHeader() });
+    const res = await apiFetch(`${API_BASE}/reports`, { headers: authHeader() });
     if (!res.ok) return;
     const unread = (await res.json()).filter((r) => !r.read).length;
     document.getElementById("dev-unread").textContent = `${unread} 則未讀`;
@@ -49,7 +49,7 @@ async function showDeveloperReports() {
  */
 async function showOfficialAccountState() {
   try {
-    const res = await fetch(`${API_BASE}/players/me/line-reachable`, { headers: authHeader() });
+    const res = await apiFetch(`${API_BASE}/players/me/line-reachable`, { headers: authHeader() });
     if (!res.ok) return;
     const { reachable } = await res.json();
     const el = document.getElementById("oa-state");

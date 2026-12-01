@@ -15,6 +15,12 @@ from volleyflow.schedule import GameStatus
 
 Gender = Literal["male", "female"]
 
+MAX_STORED_DOLLARS = Decimal("9999999999")
+SignedDollars = Annotated[
+    Decimal, Field(decimal_places=0, ge=-MAX_STORED_DOLLARS, le=MAX_STORED_DOLLARS)
+]
+VenueDollars = Annotated[Decimal, Field(decimal_places=0, ge=0, le=MAX_STORED_DOLLARS)]
+
 CLUB_NAME_MAX = 20
 # Long names wrapped the club chip onto three lines on a phone.
 ClubName = Annotated[
@@ -124,8 +130,8 @@ class ClubMemberOut(BaseModel):
 
 
 class SeasonCreate(BaseModel):
-    total_venue_cost: Decimal
-    ac_surcharge: Decimal = Decimal("0")
+    total_venue_cost: VenueDollars
+    ac_surcharge: VenueDollars = Decimal("0")
     """What one game's air conditioning adds, on the same terms as
     total_venue_cost. Zero when the venue includes it.
     """
@@ -149,14 +155,21 @@ class SeasonUpdate(BaseModel):
     different requests.
     """
 
-    total_venue_cost: Decimal | None = None
-    ac_surcharge: Decimal | None = None
+    total_venue_cost: VenueDollars | None = None
+    ac_surcharge: VenueDollars | None = None
     capacity: int | None = None
     minimum_roster: int | None = None
     game_start_time: time | None = None
     game_end_time: time | None = None
     location: str | None = None
     change_deadline_hours: int | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def venue_amounts_cannot_be_cleared(self) -> "SeasonUpdate":
+        for field in ("total_venue_cost", "ac_surcharge"):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"{field} must be a whole-dollar amount")
+        return self
 
 
 class MemberAdd(BaseModel):
@@ -438,7 +451,7 @@ class GameUpdate(BaseModel):
     """This night's own venue and time; null puts it back on the
     season's.
     """
-    venue_cost_delta: Decimal | None = None
+    venue_cost_delta: SignedDollars | None = None
     """What this night costs above (or below) a normal one. The only
     field here that moves money: it changes the season's total and
     re-prices every member. Null clears it. See docs/billing-rules.md
@@ -603,7 +616,7 @@ class SeasonDetailOut(BaseModel):
 
 class CashAtSettlement(BaseModel):
     player_id: int
-    amount: Decimal
+    amount: SignedDollars
     """Signed the way the ledger signs a payment: positive when the
     player hands money over, negative when the organizer hands it back."""
 
@@ -662,7 +675,7 @@ class SeasonUnsettleOut(BaseModel):
 
 
 class PaymentCreate(BaseModel):
-    amount: Decimal
+    amount: SignedDollars
     """Signed from the player's point of view: positive means the player
     paid the organizer, negative means the organizer paid the player."""
     season_id: int | None = None

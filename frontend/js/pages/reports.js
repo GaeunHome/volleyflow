@@ -44,9 +44,12 @@ function reportHtml(r) {
 async function loadScreenshots() {
   for (const img of document.querySelectorAll("img[data-shot]")) {
     try {
-      const res = await fetch(`${API_BASE}/reports/${encodeURIComponent(img.dataset.shot)}/image`, {
-        headers: authHeader(),
-      });
+      const res = await apiFetch(
+        `${API_BASE}/reports/${encodeURIComponent(img.dataset.shot)}/image`,
+        {
+          headers: authHeader(),
+        }
+      );
       if (!res.ok) continue;
       img.src = URL.createObjectURL(await res.blob());
       img.hidden = false;
@@ -77,7 +80,7 @@ function renderReports(reports) {
   }
   let res;
   try {
-    res = await fetch(`${API_BASE}/reports`, { headers: authHeader() });
+    res = await apiFetch(`${API_BASE}/reports`, { headers: authHeader() });
   } catch (e) {
     stopLoadingEscalation();
     showPageError(box, e.message);

@@ -1,5 +1,11 @@
 // The API's error messages, said the way a person using the app would say them.
 
+const accessDeniedRetryLabel = "重新載入";
+
+function accessDeniedMessage(status) {
+  return status === 401 ? "登入已失效，請重新登入" : "您目前沒有權限檢視此頁面";
+}
+
 /** Turns the API's English error detail into Chinese for the reader.
  *
  * Matched on fixed phrases rather than error codes, which the API does
@@ -17,6 +23,15 @@ function translateApiError(detail) {
 }
 
 const _API_ERROR_PATTERNS = [
+  [
+    /^Cannot link players with records in another club$/,
+    () => "其中一人在其他球隊有成員資格或紀錄，無法連結帳號",
+  ],
+  [/^Payment token is already in use$/, () => "此付款識別碼已用於其他付款"],
+  [/^Payment season does not match the game$/, () => "付款所選的季與場次不符"],
+  [/^A game's venue cost would be negative$/, () => "場次的場地費不得為負數"],
+  [/^Season venue cost exceeds the storage limit$/, () => "場地費總額超過可記錄的上限"],
+  [/^Season fee exceeds the storage limit$/, () => "季費超過可記錄的上限"],
   // Identity. Restarting the session has already been tried by the time
   // these show, so each says what to do next.
   [/^LINE rejected this ID token$/, () => "登入已過期，請關閉頁面後從 LINE 重新開啟"],

@@ -28,6 +28,7 @@ from volleyflow.api.routes._people import (
     _now,
 )
 from volleyflow.api.schemas import (
+    MAX_STORED_DOLLARS,
     MemberSettlementOut,
 )
 from volleyflow.attendance import Absence, DropIn
@@ -44,6 +45,7 @@ from volleyflow.db.models import (
 from volleyflow.ledger import EntryType
 from volleyflow.notify.reminders import FeeDue
 from volleyflow.players import Player
+from volleyflow.pricing import PricingError
 from volleyflow.schedule import Game, GameStatus, Season
 from volleyflow.settlement import (
     MemberSettlement,
@@ -470,6 +472,8 @@ def _sync_season_fee_ledger(db: Session, season_row: SeasonRow) -> None:
     current_member_ids = set()
     for ms in settlements:
         current_member_ids.add(ms.player.id)
+        if ms.season_fee > MAX_STORED_DOLLARS:
+            raise PricingError("Season fee exceeds the storage limit")
         target = -ms.season_fee
         already_charged = charged_by_player.get(ms.player.id, Decimal("0"))
         adjustment = target - already_charged
@@ -592,6 +596,8 @@ def _sync_member_season_fee_ledger(
             ),
             Decimal("0"),
         )
+        if fee > MAX_STORED_DOLLARS:
+            raise PricingError("Season fee exceeds the storage limit")
         target = -fee
 
     already_charged = (

@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from volleyflow.api.dependencies import get_db
 from volleyflow.api.routes._audit import _audit, _season_span
+from volleyflow.api.routes._locks import _lock_season
 from volleyflow.api.routes._money import (
     _fee_notice_plan,
     _gather_member_settlements,
@@ -83,7 +84,7 @@ def settle_season(
     the same step. Anyone left out keeps their balance for next season
     (保留至下一季), which needs no entry.
     """
-    season_row, settlements = _gather_member_settlements(db, season_id)
+    season_row = _lock_season(db, season_id)
     _require_organizer(db, season_row.club_id, current_player)
     if season_row.settled_at is not None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Season already settled")
@@ -91,6 +92,7 @@ def settle_season(
     if not_yet is not None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, not_yet)
 
+    _, settlements = _gather_member_settlements(db, season_id)
     cash = payload.cash if payload is not None else []
     members = {ms.player.id for ms in settlements}
     for entry in cash:
@@ -167,11 +169,7 @@ def unsettle_season(
     back; those members are named in the response so the organizer
     knows.
     """
-    season = (
-        db.query(SeasonRow).filter(SeasonRow.id == season_id).with_for_update().first()
-    )
-    if season is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"No season with id {season_id}")
+    season = _lock_season(db, season_id)
     _require_organizer(db, season.club_id, current_player)
     if season.settled_at is None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Season is not settled")
@@ -303,11 +301,7 @@ def send_fee_notice(
     second tap finds nobody left; anyone LINE refuses is unmarked
     afterwards so they can be sent it later.
     """
-    season_row = (
-        db.query(SeasonRow).filter(SeasonRow.id == season_id).with_for_update().first()
-    )
-    if season_row is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"No season with id {season_id}")
+    season_row = _lock_season(db, season_id)
     _require_organizer(db, season_row.club_id, current_player)
 
     last_game = (

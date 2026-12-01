@@ -2,11 +2,13 @@
 
 import os
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from volleyflow.api.error_reporting import ErrorReportingMiddleware, store_error_event
 from volleyflow.api.routes import router
+from volleyflow.pricing import PricingError
 
 # Swagger UI and the OpenAPI schema map the whole API, so they are off
 # unless VOLLEYFLOW_DOCS=1 (local only).
@@ -47,6 +49,13 @@ app.add_middleware(
 )
 
 app.include_router(router)
+
+
+@app.exception_handler(PricingError)
+async def pricing_error(_request: Request, exc: PricingError) -> JSONResponse:
+    return JSONResponse(
+        status_code=status.HTTP_400_BAD_REQUEST, content={"detail": str(exc)}
+    )
 
 
 @app.get("/health")

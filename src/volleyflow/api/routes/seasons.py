@@ -24,6 +24,7 @@ from volleyflow.api.routes._attendance import (
     _within_change_deadline,
 )
 from volleyflow.api.routes._audit import _audit, _audit_attendance, _season_span
+from volleyflow.api.routes._locks import _lock_season, _lock_season_games
 from volleyflow.api.routes._money import (
     _previous_season,
     _sync_season_fee_ledger,
@@ -87,9 +88,7 @@ def delete_season(
     auditable, and once anybody has paid into it, because a payment is
     cash the organizer really received.
     """
-    season = db.get(SeasonRow, season_id)
-    if season is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"No season with id {season_id}")
+    season = _lock_season(db, season_id)
     _require_organizer(db, season.club_id, current_player)
     if season.settled_at is not None:
         raise HTTPException(
@@ -287,9 +286,7 @@ def update_season(
     entry (see _sync_season_fee_ledger), and both are locked once the
     season is settled.
     """
-    season = db.get(SeasonRow, season_id)
-    if season is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"No season with id {season_id}")
+    season = _lock_season(db, season_id)
     _require_organizer(db, season.club_id, current_player)
 
     updates = payload.model_dump(exclude_unset=True)
@@ -315,7 +312,7 @@ def update_season(
             .filter(SeasonMemberRow.season_id == season.id)
             .count()
         )
-        games = db.query(GameRow).filter(GameRow.season_id == season.id).all()
+        games = _lock_season_games(db, season.id)
         busiest = max((_expected_on_court(db, g, season) for g in games), default=0)
         floor = max(roster_size, busiest)
         if new_capacity < floor:
@@ -381,15 +378,13 @@ def set_air_conditioned_dates(
     games.set_game_air_conditioning, so the same night is never
     adjusted both ways.
     """
-    season = db.get(SeasonRow, season_id)
-    if season is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"No season with id {season_id}")
+    season = _lock_season(db, season_id)
     _require_organizer(db, season.club_id, current_player)
     if season.settled_at is not None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Season is already settled")
 
     cooled = set(payload.dates)
-    games = db.query(GameRow).filter(GameRow.season_id == season_id).all()
+    games = _lock_season_games(db, season_id)
     unknown = cooled - {game.date for game in games}
     if unknown:
         raise HTTPException(

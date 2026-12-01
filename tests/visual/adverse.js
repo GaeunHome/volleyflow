@@ -37,6 +37,24 @@ const TAP_LEAVE = `(() => {
   return was;
 })()`;
 
+async function selectLeaveGame(page) {
+  await page.evaluate(() => {
+    const game = currentSeason.games.find(
+      (g) =>
+        g.status === "scheduled" &&
+        !g.locked &&
+        !g.past_deadline &&
+        !g.absences.some((a) => a.player_name === playerName() && a.covered_by)
+    );
+    if (!game) throw new Error("The season needs a game with an available leave action");
+    selectGame(game.id);
+  });
+  await page
+    .locator("#hero-wrap .hact")
+    .filter({ hasText: /^(請假|取消請假)$/ })
+    .waitFor();
+}
+
 async function open(browser, who, page_name) {
   if (!seededClubId) {
     const clubs = await (
@@ -84,20 +102,23 @@ async function slowWrites(page, ms) {
   return handle;
 }
 
-/** Answers every API write with a refusal, without touching the server. */
-async function refuseWrites(page) {
-  await page.route("**/*", async (route) => {
-    const request = route.request();
-    if (request.method() !== "GET" && request.url().includes(":8000")) {
-      await route.fulfill({
-        status: 400,
-        contentType: "application/json",
-        body: JSON.stringify({ detail: "測試用的失敗" }),
-      });
-      return;
+/** Refuses the leave action without modifying the roster. */
+async function refuseLeave(page) {
+  await page.route(
+    (url) => url.origin === API && /^\/absences(?:\/\d+\/cancel)?$/.test(url.pathname),
+    async (route) => {
+      if (route.request().method() === "POST") {
+        await route.fulfill({
+          status: 403,
+          headers: { "access-control-allow-origin": BASE },
+          contentType: "application/json",
+          body: JSON.stringify({ detail: "Only this club's organizer can do that" }),
+        });
+        return;
+      }
+      await route.continue();
     }
-    await route.continue();
-  });
+  );
 }
 
 const report = (label, problems) => {
@@ -117,12 +138,14 @@ const report = (label, problems) => {
   // taps and stay where the second one left it.
   {
     const { page, errors } = await open(browser, "周恆");
+    await selectLeaveGame(page);
     const net = await slowWrites(page, 2500);
     const first = await page.evaluate(TAP_LEAVE);
     await page.waitForTimeout(400);
     const second = await page.evaluate(TAP_LEAVE);
     const settledOn = await page.evaluate(STANCE);
     const wobbles = [];
+    if (!first || !second || first === second) wobbles.push(`收到的操作為 ${first}、${second}`);
     for (let waited = 0; waited < 12000; waited += 100) {
       const now = await page.evaluate(STANCE);
       if (now !== settledOn) wobbles.push(`${waited}ms 變成 ${now}`);
@@ -153,17 +176,23 @@ const report = (label, problems) => {
   // off, and the reason must be on screen — not a silent wrong state.
   {
     const { page, errors } = await open(browser, "周恆");
+    await selectLeaveGame(page);
     const before = await page.evaluate(STANCE);
-    await refuseWrites(page);
+    await refuseLeave(page);
     await page.evaluate(TAP_LEAVE);
-    await page.waitForTimeout(2500);
+    const toasted = await page
+      .locator(".toast")
+      .filter({ hasText: "只有管理員可以這麼做" })
+      .waitFor({ timeout: 5000 })
+      .then(
+        () => true,
+        () => false
+      );
     const after = await page.evaluate(STANCE);
-    const toasted = await page.evaluate(() =>
-      [...document.querySelectorAll(".toast")].map((t) => t.textContent).join(" | ")
-    );
     const problems = [];
     if (after !== before) problems.push(`畫面停在 ${after}，伺服器其實沒接受`);
-    if (!toasted.includes("失敗")) problems.push("沒有告訴使用者失敗了");
+    if (!toasted) problems.push("畫面未顯示伺服器拒絕的原因");
+    if (await page.locator("#vf-access-denied").isVisible()) problems.push("頁面遭到隱藏");
     failed += report("伺服器拒絕時，畫面會退回去並說明原因", problems.concat(errors));
     await page.close();
   }

@@ -8,6 +8,10 @@ from collections.abc import Sequence
 from decimal import ROUND_CEILING, Decimal
 
 
+class PricingError(ValueError):
+    """The pricing inputs cannot produce a valid share."""
+
+
 def share_per_game(
     total_venue_cost: Decimal, total_games: int, capacity: int
 ) -> Decimal:
@@ -19,9 +23,9 @@ def share_per_game(
     pays. See docs/billing-rules.md "Who the cost is split between".
     """
     if total_games <= 0:
-        raise ValueError("total_games must be positive")
+        raise PricingError("total_games must be positive")
     if capacity <= 0:
-        raise ValueError("capacity must be positive")
+        raise PricingError("capacity must be positive")
 
     exact = total_venue_cost / (total_games * capacity)
     return exact.to_integral_value(rounding=ROUND_CEILING)
@@ -58,11 +62,11 @@ def shares_by_game(
     """
     total_games = len(air_conditioned)
     if total_games <= 0:
-        raise ValueError("total_games must be positive")
+        raise PricingError("total_games must be positive")
     if capacity <= 0:
-        raise ValueError("capacity must be positive")
+        raise PricingError("capacity must be positive")
     if ac_surcharge < 0:
-        raise ValueError("ac_surcharge cannot be negative")
+        raise PricingError("ac_surcharge cannot be negative")
 
     deltas = (
         [Decimal("0")] * total_games
@@ -70,22 +74,23 @@ def shares_by_game(
         else list(venue_cost_deltas)
     )
     if len(deltas) != total_games:
-        raise ValueError("venue_cost_deltas needs one entry per game")
+        raise PricingError("venue_cost_deltas needs one entry per game")
 
     ac_total = ac_surcharge * sum(1 for on in air_conditioned if on)
     delta_total = sum(deltas, Decimal("0"))
     base_total = total_venue_cost - ac_total - delta_total
     if base_total < 0:
-        raise ValueError(
+        raise PricingError(
             "air conditioning and venue changes cost more than the whole "
             "venue bill — check ac_surcharge and venue_cost_deltas against "
             "total_venue_cost"
         )
 
     base_each = base_total / total_games
-    return [
-        (
-            (base_each + (ac_surcharge if on else Decimal("0")) + delta) / capacity
-        ).to_integral_value(rounding=ROUND_CEILING)
-        for on, delta in zip(air_conditioned, deltas, strict=True)
-    ]
+    shares = []
+    for on, delta in zip(air_conditioned, deltas, strict=True):
+        cost = base_each + (ac_surcharge if on else Decimal("0")) + delta
+        if cost < 0:
+            raise PricingError("A game's venue cost would be negative")
+        shares.append((cost / capacity).to_integral_value(rounding=ROUND_CEILING))
+    return shares

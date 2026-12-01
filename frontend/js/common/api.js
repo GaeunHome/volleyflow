@@ -151,15 +151,20 @@ function authHeader() {
  *   false - our server did not answer after three tries, almost always a sleeping free-tier instance: offer to reload.
  */
 async function initLiffIdentity(apiBase, liffId) {
+  _verifiedIdentity = null;
+  clearLegacyResponseCache();
   // Skips LINE (see devIdentityName) but goes through the same identify
   // call, so everything after behaves as for a real user.
   const devName = devIdentityName();
   if (devName) {
     try {
-      return await postJson(apiBase, "/players/identify", {
-        id_token: `dev:${encodeURIComponent(devName)}`,
+      const token = `dev:${encodeURIComponent(devName)}`;
+      const player = await postJson(apiBase, "/players/identify", {
+        id_token: token,
         display_name: devName,
       });
+      _verifiedIdentity = { scope: `dev:${devName}`, authorization: `Bearer ${token}` };
+      return player;
     } catch (e) {
       console.warn("dev login failed:", e);
       return false;
@@ -167,6 +172,8 @@ async function initLiffIdentity(apiBase, liffId) {
   }
 
   let profile;
+  let subject;
+  let token;
   try {
     await liff.init({ liffId });
     if (!liff.isLoggedIn()) {
@@ -176,16 +183,17 @@ async function initLiffIdentity(apiBase, liffId) {
     // The session may hand back an expired token; see lineTokenIsFresh.
     if (!lineTokenIsFresh() && restartLineSession()) return null;
     watchLineToken();
-    // Identified once per session rather than on every page load. The ID
-    // token itself is still read fresh for each request. profile.html
-    // clears this after a rename.
-    const cached = sessionStorage.getItem("vf_identity");
-    if (cached) {
-      try {
-        return JSON.parse(cached);
-      } catch (e) {
-        sessionStorage.removeItem("vf_identity");
+    subject = liff.getDecodedIDToken?.()?.sub;
+    token = liff.getIDToken();
+    try {
+      const cached = JSON.parse(sessionStorage.getItem("vf_identity"));
+      if (token && subject && cached?.subject === subject && cached?.apiBase === apiBase) {
+        _verifiedIdentity = { scope: `line:${subject}`, authorization: `Bearer ${token}` };
+        return cached.player;
       }
+      sessionStorage.removeItem("vf_identity");
+    } catch (e) {
+      // Identify when session storage is unavailable or the entry is invalid.
     }
     profile = await liff.getProfile();
   } catch (e) {
@@ -200,14 +208,20 @@ async function initLiffIdentity(apiBase, liffId) {
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const identified = await postJson(apiBase, "/players/identify", {
-        id_token: liff.getIDToken(),
+        id_token: token,
         display_name: profile.displayName,
         picture_url: profile.pictureUrl,
       });
-      try {
-        sessionStorage.setItem("vf_identity", JSON.stringify(identified));
-      } catch (e) {
-        // Private mode: identify again on the next page.
+      if (subject && authHeader().Authorization === `Bearer ${token}`) {
+        _verifiedIdentity = { scope: `line:${subject}`, authorization: `Bearer ${token}` };
+        try {
+          sessionStorage.setItem(
+            "vf_identity",
+            JSON.stringify({ subject, apiBase, player: identified })
+          );
+        } catch (e) {
+          // Private mode: identify again on the next page.
+        }
       }
       return identified;
     } catch (e) {
@@ -242,7 +256,7 @@ async function postJson(apiBase, path, body, method) {
   let res;
   let data;
   try {
-    res = await fetch(`${apiBase}${path}`, {
+    res = await apiFetch(`${apiBase}${path}`, {
       method: method || "POST",
       headers: { "Content-Type": "application/json", ...authHeader() },
       body: JSON.stringify(body),
@@ -291,23 +305,109 @@ function identifiesOnly(path) {
   return /^\/players\/identify$/.test(path);
 }
 
-const CACHE_PREFIX = "vf_cache:";
+const LEGACY_CACHE_PREFIX = "vf_cache:";
+const CACHE_PREFIX = "vf_response:";
+let _verifiedIdentity = null;
+let _accessRefusal = 0;
+const _accessDeniedHandlers = [];
 
-function readCache(url) {
+function clearLegacyResponseCache() {
+  removeStoredResponses(LEGACY_CACHE_PREFIX);
+}
+
+function removeStoredResponses(prefix) {
   try {
-    const raw = localStorage.getItem(CACHE_PREFIX + url);
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith(prefix)) localStorage.removeItem(key);
+    }
+  } catch (e) {
+    // Storage may be unavailable.
+  }
+}
+
+function cacheKey(url, options) {
+  const authorization = options?.headers?.Authorization;
+  if (
+    _accessRefusal ||
+    !authorization ||
+    authorization !== _verifiedIdentity?.authorization ||
+    authorization !== authHeader().Authorization ||
+    !lineTokenIsFresh()
+  ) {
+    return null;
+  }
+  return `${CACHE_PREFIX}${encodeURIComponent(_verifiedIdentity.scope)}:${url}`;
+}
+
+function readCache(url, options = { headers: authHeader() }) {
+  const key = cacheKey(url, options);
+  if (key === null) return null;
+  try {
+    const raw = localStorage.getItem(key);
     return raw === null ? null : JSON.parse(raw);
   } catch (e) {
     return null;
   }
 }
 
-function writeCache(url, data) {
+function writeCache(url, data, options = { headers: authHeader() }) {
+  const key = cacheKey(url, options);
+  if (key === null) return;
   try {
-    localStorage.setItem(CACHE_PREFIX + url, JSON.stringify(data));
+    localStorage.setItem(key, JSON.stringify(data));
   } catch (e) {
     // Quota or private mode: caching is optional.
   }
+}
+
+function onAccessDenied(handler) {
+  _accessDeniedHandlers.push(handler);
+}
+
+function accessError(status) {
+  const error = new Error(accessDeniedMessage(status));
+  error.status = status;
+  return error;
+}
+
+function requireCurrentAccess(options) {
+  if (_accessRefusal) throw accessError(_accessRefusal);
+  const authorization = options?.headers?.Authorization;
+  if (authorization && authorization !== authHeader().Authorization) throw accessError(401);
+}
+
+function clearProtectedView(status) {
+  _accessRefusal = status;
+  _verifiedIdentity = null;
+  clearResponseCache();
+  try {
+    sessionStorage.removeItem("vf_identity");
+  } catch (e) {
+    // Storage may be unavailable.
+  }
+  const notice = document.createElement("section");
+  notice.id = "vf-access-denied";
+  notice.setAttribute("role", "alert");
+  notice.textContent = accessDeniedMessage(status);
+  const retry = document.createElement("button");
+  retry.type = "button";
+  retry.textContent = accessDeniedRetryLabel;
+  retry.addEventListener("click", () => location.reload());
+  notice.appendChild(retry);
+  document.body.appendChild(notice);
+  document.body.classList.add("vf-access-denied");
+  for (const handler of _accessDeniedHandlers) handler();
+}
+
+async function apiFetch(url, options) {
+  requireCurrentAccess(options);
+  const response = await fetch(url, { ...options, cache: "no-store" });
+  requireCurrentAccess(options);
+  const method = options?.method ?? "GET";
+  if (method.toUpperCase() === "GET" && (response.status === 401 || response.status === 403)) {
+    clearProtectedView(response.status);
+  }
+  return response;
 }
 
 /** Stale-while-revalidate GET: calls `onData(data, { fresh })` with this
@@ -320,13 +420,14 @@ function writeCache(url, data) {
  * If the network fails after a cached copy was shown, the failure is
  * swallowed; with no cache, it throws.
  */
-async function getJsonSWR(url, onData, options) {
-  const cached = readCache(url);
+async function getJsonSWR(url, onData, options = { headers: authHeader() }, { freshOnly } = {}) {
+  requireCurrentAccess(options);
+  const cached = freshOnly ? null : readCache(url, options);
   const hadCache = cached !== null;
   if (hadCache) onData(cached, { fresh: false });
 
   try {
-    const res = await fetch(url, options);
+    const res = await apiFetch(url, options);
     if (!res.ok) {
       // A lapsed identity restarts the session instead of hiding behind
       // the cache.
@@ -334,14 +435,17 @@ async function getJsonSWR(url, onData, options) {
         const data = await res.json().catch(() => ({}));
         if (identityLapsed(res.status, data.detail)) restartLineSession(res.status === 401);
       }
+      if (res.status === 401 || res.status === 403) throw accessError(res.status);
       throw new Error(res.statusText);
     }
     const fresh = await res.json();
+    requireCurrentAccess(options);
     const changed = JSON.stringify(fresh) !== JSON.stringify(cached);
-    writeCache(url, fresh);
+    writeCache(url, fresh, options);
     if (!hadCache || changed) onData(fresh, { fresh: true });
     return fresh;
   } catch (e) {
+    requireCurrentAccess(options);
     if (hadCache) {
       console.warn("Revalidation failed, keeping cached copy:", url, e);
       return cached;
@@ -361,15 +465,17 @@ const _myGuestCache = {};
  * on failure; the text field still works.
  */
 async function fetchMyGuests(apiBase, clubId) {
-  if (Object.prototype.hasOwnProperty.call(_myGuestCache, clubId)) {
-    return _myGuestCache[clubId];
+  const url = `${apiBase}/clubs/${clubId}/my-guests`;
+  const options = { headers: authHeader() };
+  const key = cacheKey(url, options);
+  if (key !== null && Object.prototype.hasOwnProperty.call(_myGuestCache, key)) {
+    return _myGuestCache[key];
   }
   try {
-    const res = await fetch(`${apiBase}/clubs/${clubId}/my-guests`, {
-      headers: authHeader(),
-    });
+    const res = await apiFetch(url, options);
     const guests = res.ok ? await res.json() : [];
-    if (res.ok) _myGuestCache[clubId] = guests;
+    requireCurrentAccess(options);
+    if (res.ok && key !== null) _myGuestCache[key] = guests;
     return guests;
   } catch (e) {
     console.warn("Could not load previous guests:", e);
@@ -385,13 +491,8 @@ function clearResponseCache(options) {
     for (const key of Object.keys(_clubMemberCache)) delete _clubMemberCache[key];
     for (const key of Object.keys(_myGuestCache)) delete _myGuestCache[key];
   }
-  try {
-    for (const key of Object.keys(localStorage)) {
-      if (key.startsWith(CACHE_PREFIX)) localStorage.removeItem(key);
-    }
-  } catch (e) {
-    // A stale cache corrects itself on the next revalidate.
-  }
+  removeStoredResponses(CACHE_PREFIX);
+  clearLegacyResponseCache();
 }
 
 /** DELETE with the caller's token; the mirror of postJson, including
@@ -408,7 +509,7 @@ async function deleteJson(apiBase, path) {
   const settled = beginPendingWrite();
   let res;
   try {
-    res = await fetch(`${apiBase}${path}`, {
+    res = await apiFetch(`${apiBase}${path}`, {
       method: "DELETE",
       headers: authHeader(),
     });
@@ -434,15 +535,17 @@ async function deleteJson(apiBase, path) {
 async function fetchClubMembers(apiBase, clubId) {
   // Kept for the life of the page instead of refetched on every reload;
   // clearResponseCache drops it after writes that change people.
-  if (Object.prototype.hasOwnProperty.call(_clubMemberCache, clubId)) {
-    return _clubMemberCache[clubId];
+  const url = `${apiBase}/clubs/${clubId}/members`;
+  const options = { headers: authHeader() };
+  const key = cacheKey(url, options);
+  if (key !== null && Object.prototype.hasOwnProperty.call(_clubMemberCache, key)) {
+    return _clubMemberCache[key];
   }
   try {
-    const res = await fetch(`${apiBase}/clubs/${clubId}/members`, {
-      headers: authHeader(),
-    });
+    const res = await apiFetch(url, options);
     const members = res.ok ? await res.json() : [];
-    if (res.ok) _clubMemberCache[clubId] = members;
+    requireCurrentAccess(options);
+    if (res.ok && key !== null) _clubMemberCache[key] = members;
     return members;
   } catch (e) {
     console.warn("Could not load club members:", e);

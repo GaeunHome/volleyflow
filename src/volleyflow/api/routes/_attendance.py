@@ -20,6 +20,7 @@ from volleyflow.api.conversion import (
     game_from_row,
     player_from_row,
 )
+from volleyflow.api.routes._locks import _lock_season
 from volleyflow.api.routes._money import (
     _record_drop_in_charge,
 )
@@ -88,15 +89,12 @@ def _reject_if_already_playing(
 
 
 def _get_game_or_404(db: Session, game_id: int) -> GameRow:
-    """Loads the game and locks its row for the rest of the transaction.
-
-    Callers read the roster and then write based on it (is there a
-    slot, who is next in the queue). SELECT ... FOR UPDATE makes a
-    concurrent request for the same game wait, so two requests cannot
-    both take the last slot. SQLite ignores the lock; the `postgres`
-    tests exercise it.
-    """
-    game = db.query(GameRow).filter(GameRow.id == game_id).with_for_update().first()
+    """Locks the season and game before reading attendance or pricing."""
+    season_id = db.query(GameRow.season_id).filter(GameRow.id == game_id).scalar()
+    if season_id is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"No game with id {game_id}")
+    _lock_season(db, season_id)
+    game = db.get(GameRow, game_id, with_for_update=True, populate_existing=True)
     if game is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"No game with id {game_id}")
     return game
@@ -163,7 +161,7 @@ def _games_with_no_room(
     games = (
         db.query(GameRow)
         .filter(GameRow.season_id == season.id, GameRow.status == GameStatus.SCHEDULED)
-        .order_by(GameRow.date)
+        .order_by(GameRow.id)
         .with_for_update()
         .all()
     )
@@ -208,7 +206,7 @@ def _games_with_no_room(
     }
     return [
         game
-        for game in games
+        for game in sorted(games, key=lambda game: game.date)
         if member_count
         - int(absences_by_game.get(game.id, 0))
         + int(drop_ins_by_game.get(game.id, 0))
@@ -494,8 +492,7 @@ def _offer_freed_slots_to_the_queue(
     """
     promoted: list[tuple[int, int]] = []
     today = _today_in_taiwan()
-    # Locked like _get_game_or_404, in date order so concurrent removals
-    # take the games in the same sequence instead of deadlocking.
+    # The caller holds the season lock before taking game locks by ID.
     queued_game_ids = db.query(DropInRow.game_id).filter(DropInRow.queued())
     games = (
         db.query(GameRow)
@@ -505,11 +502,11 @@ def _offer_freed_slots_to_the_queue(
             GameRow.date >= today,
             GameRow.id.in_(queued_game_ids),
         )
-        .order_by(GameRow.date)
+        .order_by(GameRow.id)
         .with_for_update()
         .all()
     )
-    for game in games:
+    for game in sorted(games, key=lambda game: game.date):
         # Keep offering until the court is full or the queue is empty.
         while _has_open_slot(db, game, season):
             player_id = _promote_from_waitlist(db, game.id)

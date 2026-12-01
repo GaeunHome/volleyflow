@@ -32,6 +32,21 @@ function report(name, problems) {
 const seasonOf = async (id) => (await fetch(`${API}/seasons/${id}`, { headers: auth })).json();
 const num = (v) => Number(v);
 
+async function saveGame(page, gameId) {
+  const [response] = await Promise.all([
+    page.waitForResponse(
+      (res) => res.request().method() === "PATCH" && res.url() === `${API}/games/${gameId}`
+    ),
+    page.locator("#date-sheet-backdrop .btn-primary").click(),
+  ]);
+  if (!response.ok()) {
+    throw new Error(
+      `PATCH /games/${gameId} returned ${response.status()}: ${await response.text()}`
+    );
+  }
+  await page.locator("#date-sheet-backdrop").waitFor({ state: "hidden" });
+}
+
 (async () => {
   const clubs = await (await fetch(`${API}/clubs`, { headers: auth })).json();
   const club = clubs.find((c) => c.name === CLUB);
@@ -51,6 +66,7 @@ const num = (v) => Number(v);
   const errors = [];
   const browser = await chromium.launch({ channel: "msedge" });
   const page = await browser.newPage({ viewport: { width: 390, height: 900 } });
+  const row = page.locator(`#upcoming-games button[onclick="openGameSheet(${target.id})"]`);
   page.on("pageerror", (e) => errors.push(`JS: ${String(e).slice(0, 140)}`));
   page.on("dialog", (d) => d.accept());
   await page.addInitScript((id) => localStorage.setItem("vf_club", String(id)), club.id);
@@ -83,7 +99,7 @@ const num = (v) => Number(v);
 
     // Open the game's sheet through the row the organizer would actually
     // tap, not by calling openGameSheet directly.
-    await page.click(`#upcoming-games .lrow:first-child`);
+    await row.click();
     await page.waitForSelector("#date-sheet-backdrop:not([hidden])", { timeout: 10000 });
     const sheet = await page.evaluate(() => ({
       cost: document.getElementById("g-cost-delta").value,
@@ -113,15 +129,14 @@ const num = (v) => Number(v);
         : [`警告沒有提到 ${expectedTotal}：「${warned.text.slice(0, 90)}」`]),
     ]);
 
-    await page.click("#date-sheet-backdrop .btn-primary");
     touched = true;
-    await page.waitForTimeout(2500);
+    await saveGame(page, target.id);
 
     const after = await seasonOf(seasonId);
     const movedGame = after.games.find((g) => g.id === target.id) || {};
     const otherAfter = after.games.find((g) => g.id === other.id) || {};
     const otherBefore = before.games.find((g) => g.id === other.id) || {};
-    const shown = await page.evaluate(() => document.getElementById("upcoming-games").innerText);
+    await row.getByText(`$${movedGame.share}`, { exact: true }).waitFor({ timeout: 10000 });
     report("存檔之後只有那一場變貴，別場一毛都沒動", [
       ...(num(after.total_venue_cost) === expectedTotal
         ? []
@@ -135,23 +150,19 @@ const num = (v) => Number(v);
       ...(num(otherAfter.share) === num(otherBefore.share)
         ? []
         : [`別場每人從 ${otherBefore.share} 變成 ${otherAfter.share}`]),
-      ...(shown.includes(String(num(movedGame.share))) || shown.length > 0
-        ? []
-        : ["場次列沒有畫出來"]),
       ...errors,
     ]);
 
     // Clearing it has to put the season back exactly, or the organizer
     // cannot undo a typo.
-    await page.click(`#upcoming-games .lrow:first-child`);
+    await row.click();
     await page.waitForSelector("#date-sheet-backdrop:not([hidden])", { timeout: 10000 });
     await page.fill("#g-cost-delta", "");
-    await page.click("#date-sheet-backdrop .btn-primary");
-    await page.waitForTimeout(2500);
+    await saveGame(page, target.id);
 
     const restored = await seasonOf(seasonId);
     const restoredGame = restored.games.find((g) => g.id === target.id) || {};
-    if (num(restoredGame.venue_cost_delta) === 0) touched = false;
+    touched = num(restoredGame.venue_cost_delta) !== num(target.venue_cost_delta);
     report("清空就回到原狀", [
       ...(num(restored.total_venue_cost) === num(before.total_venue_cost)
         ? []
@@ -167,7 +178,7 @@ const num = (v) => Number(v);
       await fetch(`${API}/games/${target.id}`, {
         method: "PATCH",
         headers: auth,
-        body: JSON.stringify({ venue_cost_delta: null }),
+        body: JSON.stringify({ venue_cost_delta: target.venue_cost_delta }),
       });
     }
   }

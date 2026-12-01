@@ -143,7 +143,7 @@ async function loadTodos() {
   const clubId = currentClubId();
   if (!clubId || !currentSeason) return;
   const ask = (path, fallback = []) =>
-    fetch(`${API_BASE}${path}`, { headers: authHeader() })
+    apiFetch(`${API_BASE}${path}`, { headers: authHeader() })
       .then((r) => (r.ok ? r.json() : fallback))
       .catch(() => fallback);
   // Show "still looking" while the three reads are out.

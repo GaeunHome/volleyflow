@@ -18,6 +18,7 @@ from typing import Any
 from fastapi.testclient import TestClient
 
 from tests.api.factories import auth_headers, identify, join_club, start_season
+from volleyflow.api.routes._people import _today_in_taiwan
 
 
 def _in(days: int) -> str:
@@ -208,6 +209,38 @@ def _priced_season(client: TestClient) -> dict[str, Any]:
     return start_season(
         client, game_dates=[_in(30), _in(37)], member_names=["Alice"], capacity=2
     )
+
+
+def test_game_edit_form_payload_updates_only_the_selected_games_price(
+    client: TestClient,
+) -> None:
+    today = _today_in_taiwan()
+    season = start_season(
+        client,
+        total_venue_cost="800",
+        game_dates=[today.isoformat(), (today + timedelta(days=7)).isoformat()],
+        member_names=["Veylo"],
+        capacity=2,
+    )
+    before = client.get(f"/seasons/{season['id']}").json()
+    game, other = before["games"]
+    payload = {
+        "date": game["date"],
+        "location": None,
+        "start_time": None,
+        "end_time": None,
+        "venue_cost_delta": "360",
+    }
+
+    saved = client.patch(f"/games/{game['id']}", json=payload)
+    after = client.get(f"/seasons/{season['id']}").json()
+
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["id"] == game["id"]
+    assert Decimal(after["total_venue_cost"]) == Decimal("1160")
+    assert Decimal(after["games"][0]["venue_cost_delta"]) == Decimal("360")
+    assert Decimal(after["games"][0]["share"]) == Decimal("380")
+    assert after["games"][1] == other
 
 
 def test_a_pricier_court_raises_that_night_only(client: TestClient) -> None:

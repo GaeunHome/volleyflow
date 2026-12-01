@@ -29,7 +29,7 @@ function goBack() {
  * showing nothing.
  */
 async function getJson(url, options) {
-  const res = await fetch(url, options);
+  const res = await apiFetch(url, options);
   if (!res.ok) throw new Error(`伺服器回應 ${res.status}`);
   return res.json();
 }

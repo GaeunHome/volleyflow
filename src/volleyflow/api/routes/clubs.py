@@ -17,6 +17,7 @@ from volleyflow.api.routes._attendance import (
     _delete_season_rows,
 )
 from volleyflow.api.routes._audit import _audit
+from volleyflow.api.routes._locks import _lock_club_seasons
 from volleyflow.api.routes._money import _club_balances_up_to_now
 from volleyflow.api.routes._people import (
     _get_club_or_404,
@@ -38,7 +39,6 @@ from volleyflow.db.models import (
     ClubRow,
     LedgerEntryRow,
     PlayerRow,
-    SeasonRow,
 )
 
 router = APIRouter()
@@ -190,7 +190,7 @@ def delete_club(
     _get_club_or_404(db, club_id)
     _require_organizer(db, club_id, current_player)
 
-    seasons = db.query(SeasonRow).filter(SeasonRow.club_id == club_id).all()
+    seasons = _lock_club_seasons(db, club_id)
     if any(s.settled_at is not None for s in seasons):
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST,
