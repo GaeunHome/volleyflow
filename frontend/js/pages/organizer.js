@@ -510,23 +510,14 @@ const refreshQuietly = coalescedRefresh(() => {
   if (currentSeason) return loadDashboard(currentSeason.id);
 });
 
-/** Real absence ids by game and player, so 取消請假 before 請假 returns waits
- * for it.
- */
-const pendingAbsenceId = {};
-const absenceKey = (gameId, name) => `${gameId}:${name}`;
-
 async function recordAbsenceFor(playerName, btn) {
   const gameId = selectedGameId;
-  const key = absenceKey(gameId, playerName);
-  let announceId;
   let promotedName = null;
   let changeToken = null;
-  pendingAbsenceId[key] = new Promise((resolve) => {
-    announceId = resolve;
-  });
-  const result = await optimistically(
-    (season) => {
+  const result = await recordPendingAbsence(
+    optimistically,
+    gameId,
+    (season, pendingId) => {
       const game = season.games.find((g) => g.id === gameId);
       const promoted = game.waitlist_entries.shift() || null;
       promotedName = promoted ? promoted.player_name : null;
@@ -541,7 +532,7 @@ async function recordAbsenceFor(playerName, btn) {
         });
       }
       game.absences.push({
-        id: -1,
+        id: pendingId,
         player_name: playerName,
         covered_by: null,
         filled_by: promotedName,
@@ -550,26 +541,13 @@ async function recordAbsenceFor(playerName, btn) {
         playerName,
       ]);
     },
-    async () => {
-      const created = await postJson(API_BASE, "/absences", {
+    () =>
+      postJson(API_BASE, "/absences", {
         player_name: playerName,
         game_id: gameId,
-      });
-      announceId(created.id);
-      return created;
-    },
-    "代為請假失敗：",
-    (created, season) => {
-      if (created.promoted_from_waitlist) return;
-      for (const game of season.games) {
-        for (const a of game.absences) if (a.id === -1) a.id = created.id;
-      }
-    }
+      }),
+    "代為請假失敗："
   );
-  if (!result) {
-    announceId(null);
-    delete pendingAbsenceId[key];
-  }
   settleRosterChange(changeToken, !!result);
   if (result) {
     toast(
@@ -593,25 +571,11 @@ async function cancelAbsenceFor(absenceId, btn) {
   const row = (game.absences || []).find((a) => a.id === absenceId);
   const playerName = row ? row.player_name : null;
   const releasedName = row && (row.covered_by || row.filled_by);
+  const savedId = realAbsenceId(absenceId);
   let changeToken = null;
   const result = await optimistically(
-    (season) => {
-      for (const g of season.games) {
-        const released = releasedName
-          ? g.confirmed_drop_ins.find((d) => d.player_name === releasedName)
-          : null;
-        if (released) {
-          g.confirmed_drop_ins = g.confirmed_drop_ins.filter((d) => d !== released);
-          g.waitlist_entries.unshift({
-            id: -1,
-            player_id: released.player_id,
-            player_name: released.player_name,
-            gender: released.gender || null,
-            signed_up_by_me: released.signed_up_by_me === true,
-          });
-        }
-        g.absences = g.absences.filter((a) => a.id !== absenceId);
-      }
+    () => {
+      undoAbsenceLocally(game, row, releasedName);
       changeToken = markGameDetailChange(
         document.getElementById("game-detail"),
         "attending",
@@ -619,11 +583,7 @@ async function cancelAbsenceFor(absenceId, btn) {
       );
     },
     async () => {
-      let id = absenceId;
-      if (!(id > 0) && playerName) {
-        id = await pendingAbsenceId[absenceKey(gameId, playerName)];
-        delete pendingAbsenceId[absenceKey(gameId, playerName)];
-      }
+      const id = await savedId;
       if (!(id > 0)) throw new Error("這筆請假尚未建立成功");
       return postJson(API_BASE, `/absences/${id}/cancel`, {});
     },

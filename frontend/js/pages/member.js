@@ -887,38 +887,18 @@ async function cancelAbsence(absenceId, btn) {
   const before = currentSeason.games.find((g) => g.id === gameId);
   const beforeAbsence = before && before.absences.find((a) => a.id === absenceId);
   const releasedName = beforeAbsence && (beforeAbsence.covered_by || beforeAbsence.filled_by);
+  const savedId = realAbsenceId(absenceId);
   let changeToken = null;
   const result = await optimistically(
-    (season) => {
-      for (const game of season.games) {
-        const released = releasedName
-          ? game.confirmed_drop_ins.find((d) => d.player_name === releasedName)
-          : null;
-        if (released) {
-          game.confirmed_drop_ins = game.confirmed_drop_ins.filter((d) => d !== released);
-          game.waitlist_entries.unshift({
-            id: -1,
-            player_id: released.player_id,
-            player_name: released.player_name,
-            gender: released.gender || null,
-            signed_up_by_me: released.signed_up_by_me === true,
-          });
-        }
-        game.absences = game.absences.filter(
-          (a) => a.id !== absenceId && !(a.id === -1 && a.player_name === name)
-        );
-      }
+    () => {
+      undoAbsenceLocally(before, beforeAbsence, releasedName);
       changeToken = markGameDetailChange(document.getElementById("game-detail"), "attending", [
         name,
       ]);
     },
     async () => {
-      // Resolved here rather than at tap time: if 請假 is still in flight,
-      // wait for its id.
-      let id = absenceId;
-      if (!(id > 0)) id = await pendingAbsenceId[absenceKey(gameId, name)];
+      const id = await savedId;
       if (!(id > 0)) throw new Error("這筆請假尚未建立成功");
-      delete pendingAbsenceId[absenceKey(gameId, name)];
       return postJson(API_BASE, `/absences/${id}/cancel`, {});
     },
     "取消請假失敗："
@@ -1440,26 +1420,14 @@ const optimistically = optimisticRunner({
   repaint: () => repaintGame(),
 });
 
-/** The real absence id once the server issues it, keyed by game and
- * player, so 取消請假 tapped before 請假 returns waits for it.
- */
-const pendingAbsenceId = {};
-
-function absenceKey(gameId, name) {
-  return `${gameId}:${name}`;
-}
-
 async function recordAbsence(gameId, btn) {
   const name = playerName();
-  const key = absenceKey(gameId, name);
   let promotedName = null;
   let changeToken = null;
-  let announceId;
-  pendingAbsenceId[key] = new Promise((resolve) => {
-    announceId = resolve;
-  });
-  const result = await optimistically(
-    (season) => {
+  const result = await recordPendingAbsence(
+    optimistically,
+    gameId,
+    (season, pendingId) => {
       const game = season.games.find((g) => g.id === gameId);
       const promoted = game.waitlist_entries.shift() || null;
       promotedName = promoted ? promoted.player_name : null;
@@ -1473,37 +1441,21 @@ async function recordAbsence(gameId, btn) {
           signed_up_by_me: promoted.signed_up_by_me === true,
         });
       }
-      // A placeholder id until the server answers.
       game.absences.push({
-        id: -1,
+        id: pendingId,
         player_name: name,
         covered_by: null,
         filled_by: promotedName,
       });
       changeToken = markGameDetailChange(document.getElementById("game-detail"), "absent", [name]);
     },
-    async () => {
-      const created = await postJson(API_BASE, "/absences", {
+    () =>
+      postJson(API_BASE, "/absences", {
         player_name: name,
         game_id: gameId,
-      });
-      announceId(created.id);
-      return created;
-    },
-    "請假失敗：",
-    (created, season) => {
-      // A promotion changes people this page cannot draw; the refresh
-      // will.
-      if (created.promoted_from_waitlist) return;
-      for (const game of season.games) {
-        for (const a of game.absences) if (a.id === -1) a.id = created.id;
-      }
-    }
+      }),
+    "請假失敗："
   );
-  if (!result) {
-    announceId(null); // it failed; unblock anything waiting on the id
-    delete pendingAbsenceId[key];
-  }
   settleRosterChange(changeToken, !!result);
   if (result) {
     toast(

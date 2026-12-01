@@ -6,10 +6,107 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { load } = require("./harness.js");
+const { installGlobals, load, makeElement, scriptsOf, sourceOf } = require("./harness.js");
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const after = (ms) => new Promise((r) => setTimeout(r, ms));
+
+test("test_rapid_leave_and_undo_keeps_the_roster_within_capacity", async () => {
+  const { elements } = installGlobals();
+  globalThis.location.hostname = "localhost";
+  const backdrop = globalThis.document.getElementById("game-sheet-backdrop");
+  backdrop.querySelector = () => makeElement();
+  const scripts = scriptsOf("organizer.html").map(sourceOf);
+  const page = new Function(
+    "season",
+    "request",
+    `${scripts.slice(0, -1).join("\n")}
+     initLiffIdentity = () => new Promise(() => {});
+     postJson = request;
+     toast = () => {};
+     ${scripts.at(-1)}
+     currentSeason = season;
+     selectGame(season.games[0].id);
+     loadDashboard = async () => {};
+     return { recordAbsenceFor, cancelAbsenceFor, enqueueRequest, expectedAttendance };`
+  );
+
+  const names = [
+    "Jason",
+    "林書妤",
+    "Momo",
+    "WenChiao",
+    "Kevin",
+    "Nathan",
+    "Lorenzo",
+    "阿Joy",
+    "翔",
+    "芷若",
+    "詠晴",
+    "胖虎",
+    "承恩",
+    "俊宏",
+    "冠廷",
+    "品妍",
+    "宗翰",
+    "周恆",
+  ];
+  const absent = names[1];
+  const guest = "小明";
+  const game = {
+    id: 1,
+    date: "2031-01-07",
+    status: "scheduled",
+    absences: [{ id: 12, player_name: absent, covered_by: guest, filled_by: guest }],
+    confirmed_drop_ins: [{ id: 20, player_id: 30, player_name: guest, covering: absent }],
+    waitlist_entries: [],
+  };
+  const season = { id: 1, capacity: 18, members: names.map((name) => ({ name })), games: [game] };
+  const requests = [];
+  let releaseFirstWrite;
+  const firstWrite = new Promise((resolve) => {
+    releaseFirstWrite = resolve;
+  });
+  const { recordAbsenceFor, cancelAbsenceFor, enqueueRequest, expectedAttendance } = page(
+    season,
+    async (_apiBase, path) => {
+      requests.push(path);
+      if (requests.length === 1) await firstWrite;
+      return { id: 100 + requests.length, released_player_id: null, promoted_from_waitlist: null };
+    }
+  );
+  const recordFirst = () => {
+    const button = /data-mark-absent="([^"]+)"/.exec(elements["game-detail"].innerHTML);
+    return recordAbsenceFor(button[1]);
+  };
+  const undoFirst = () => {
+    const button = /data-undo-absence="(-?\d+)"/.exec(elements["game-detail"].innerHTML);
+    return cancelAbsenceFor(Number(button[1]));
+  };
+  const pending = [recordFirst()];
+  await tick();
+  assert.deepEqual(requests, ["/absences"]);
+  pending.push(undoFirst(), recordFirst(), undoFirst());
+  const playing = expectedAttendance(season, game);
+  assert.ok(playing <= season.capacity, `the page puts ${playing} people on an 18-person court`);
+  assert.match(elements["hero-wrap"].innerHTML, /class="count-big full">18<\/span>/);
+  assert.equal(game.absences.length, 1, "undo clears only the selected absence");
+
+  pending.push(recordFirst());
+  const secondLeave = game.absences.find((row) => row.player_name === names[0]);
+  pending.push(cancelAbsenceFor(secondLeave.id));
+  releaseFirstWrite();
+  await Promise.all(pending);
+  await enqueueRequest(() => {});
+  assert.deepEqual(requests, [
+    "/absences",
+    "/absences/12/cancel",
+    "/absences",
+    "/absences/101/cancel",
+    "/absences",
+    "/absences/105/cancel",
+  ]);
+});
 
 test("a refresh waits for every change already queued", async () => {
   const { coalescedRefresh, enqueueRequest } = load();

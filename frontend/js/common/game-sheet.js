@@ -160,6 +160,54 @@ function optimisticRunner({ getState, setState, repaint }) {
   };
 }
 
+let _lastPendingAbsenceId = 0;
+const _pendingAbsenceWrites = new Map();
+
+/** Give each tap its own row and write, even when the same member takes
+ * leave again before the first cancellation reaches the server.
+ */
+function recordPendingAbsence(run, gameId, mutateLocally, request, failureMessage) {
+  const id = --_lastPendingAbsenceId;
+  const pending = run(
+    (season) => mutateLocally(season, id),
+    request,
+    failureMessage,
+    (created, season) => {
+      const game = season.games.find((item) => item.id === gameId);
+      const absence = game && game.absences.find((row) => row.id === id);
+      if (absence) absence.id = created.id;
+    }
+  );
+  _pendingAbsenceWrites.set(id, pending);
+  return pending.finally(() => _pendingAbsenceWrites.delete(id));
+}
+
+/** Capture the write for this row when the undo is tapped. */
+async function realAbsenceId(id) {
+  if (id > 0) return id;
+  const created = await _pendingAbsenceWrites.get(id);
+  return created && created.id;
+}
+
+/** Remove the selected absence and its predicted replacement from this game. */
+function undoAbsenceLocally(game, absence, releasedName) {
+  if (!absence) return;
+  const released = releasedName
+    ? game.confirmed_drop_ins.find((d) => d.player_name === releasedName)
+    : null;
+  if (released) {
+    game.confirmed_drop_ins = game.confirmed_drop_ins.filter((d) => d !== released);
+    game.waitlist_entries.unshift({
+      id: -1,
+      player_id: released.player_id,
+      player_name: released.player_name,
+      gender: released.gender || null,
+      signed_up_by_me: released.signed_up_by_me === true,
+    });
+  }
+  game.absences = game.absences.filter((a) => a !== absence);
+}
+
 /** Whether a finished write needs the season re-read. Recording an absence
  * answers with `promoted_from_waitlist` and cancelling one with
  * `released_player_id`; when both are null the screen is already right. A
