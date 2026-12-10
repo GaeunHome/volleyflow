@@ -20,13 +20,13 @@ from volleyflow.api.conversion import (
     game_from_row,
     player_from_row,
 )
-from volleyflow.api.routes._locks import _lock_season
 from volleyflow.api.routes._money import (
     _record_drop_in_charge,
 )
 from volleyflow.api.routes._people import (
     _now,
     _now_in_taiwan,
+    _require_club_access,
     _require_organizer,
     _runs_club,
     _today_in_taiwan,
@@ -88,18 +88,6 @@ def _reject_if_already_playing(
         )
 
 
-def _get_game_or_404(db: Session, game_id: int) -> GameRow:
-    """Locks the season and game before reading attendance or pricing."""
-    season_id = db.query(GameRow.season_id).filter(GameRow.id == game_id).scalar()
-    if season_id is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"No game with id {game_id}")
-    _lock_season(db, season_id)
-    game = db.get(GameRow, game_id, with_for_update=True, populate_existing=True)
-    if game is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"No game with id {game_id}")
-    return game
-
-
 def _require_season_member(db: Session, season_id: int, player_id: int) -> None:
     membership = db.get(
         SeasonMemberRow, {"season_id": season_id, "player_id": player_id}
@@ -149,7 +137,7 @@ def _has_open_slot(db: Session, game: GameRow, season: SeasonRow) -> bool:
 
 
 def _games_with_no_room(
-    db: Session, season: SeasonRow, *, member_count: int | None = None
+    db: Session, season: SeasonRow, locked_games: list[GameRow], *, member_count: int
 ) -> list[GameRow]:
     """The scheduled games where one more expected player would not fit.
 
@@ -158,23 +146,10 @@ def _games_with_no_room(
     is a refusal, not a warning. Counts are read once for the whole
     season rather than per game; the formula is _expected_on_court's.
     """
-    games = (
-        db.query(GameRow)
-        .filter(GameRow.season_id == season.id, GameRow.status == GameStatus.SCHEDULED)
-        .order_by(GameRow.id)
-        .with_for_update()
-        .all()
-    )
+    games = [game for game in locked_games if game.status == GameStatus.SCHEDULED]
     if not games:
         return []
 
-    if member_count is None:
-        member_count = (
-            db.query(func.count(SeasonMemberRow.player_id))
-            .filter(SeasonMemberRow.season_id == season.id)
-            .scalar()
-            or 0
-        )
     game_ids = [game.id for game in games]
     absence_counts = (
         db.query(AbsenceRow.game_id, func.count(AbsenceRow.id))
@@ -434,10 +409,11 @@ def _require_may_cancel_drop_in(
     """
     if drop_in.player_id == current_player.id:
         return
+    _require_club_access(db, season.club_id, current_player)
     if drop_in.brought_by_player_id == current_player.id:
         return
     if drop_in.covers_absence_id is not None:
-        absence = db.get(AbsenceRow, drop_in.covers_absence_id)
+        absence = db.get(AbsenceRow, drop_in.covers_absence_id, populate_existing=True)
         if absence is not None and absence.player_id == current_player.id:
             return
     _require_organizer(db, season.club_id, current_player)
@@ -479,7 +455,7 @@ def _promote_from_waitlist(db: Session, game_id: int) -> int | None:
 
 
 def _offer_freed_slots_to_the_queue(
-    db: Session, season: SeasonRow
+    db: Session, season: SeasonRow, games: list[GameRow]
 ) -> list[tuple[int, int]]:
     """Offers the queue the places freed at every future game when
     somebody is taken off the roster, earliest queued first.
@@ -488,25 +464,24 @@ def _offer_freed_slots_to_the_queue(
     take the fixed place. Games already played are skipped, so nobody
     is charged for a night they did not attend. Returns (game_id,
     player_id) pairs, so each person can be told which night is
-    theirs.
+    theirs. The caller locks the games before changing capacity or the roster.
     """
     promoted: list[tuple[int, int]] = []
     today = _today_in_taiwan()
-    # The caller holds the season lock before taking game locks by ID.
-    queued_game_ids = db.query(DropInRow.game_id).filter(DropInRow.queued())
-    games = (
-        db.query(GameRow)
-        .filter(
-            GameRow.season_id == season.id,
-            GameRow.status == GameStatus.SCHEDULED,
-            GameRow.date >= today,
-            GameRow.id.in_(queued_game_ids),
-        )
-        .order_by(GameRow.id)
-        .with_for_update()
-        .all()
-    )
+    queued_game_ids = {
+        game_id
+        for (game_id,) in db.query(DropInRow.game_id)
+        .join(GameRow, GameRow.id == DropInRow.game_id)
+        .filter(GameRow.season_id == season.id, DropInRow.queued())
+        .distinct()
+    }
     for game in sorted(games, key=lambda game: game.date):
+        if (
+            game.id not in queued_game_ids
+            or game.status != GameStatus.SCHEDULED
+            or game.date < today
+        ):
+            continue
         # Keep offering until the court is full or the queue is empty.
         while _has_open_slot(db, game, season):
             player_id = _promote_from_waitlist(db, game.id)
@@ -740,17 +715,8 @@ def _restore_absorbed_drop_ins(
         db.flush()
 
 
-def _delete_season_rows(db: Session, season: SeasonRow) -> None:
-    """Deletes a season and everything under it, children first so no
-    foreign key dangles.
-    """
-    game_ids = [
-        row.id
-        for row in db.query(GameRow)
-        .filter(GameRow.season_id == season.id)
-        .order_by(GameRow.date)
-        .all()
-    ]
+def _delete_season_rows(db: Session, season: SeasonRow, game_ids: list[int]) -> None:
+    """Deletes a season and its locked games, children first."""
     if game_ids:
         absence_ids = [
             row.id

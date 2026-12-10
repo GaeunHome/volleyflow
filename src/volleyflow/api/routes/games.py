@@ -11,10 +11,12 @@ from fastapi import (
 from sqlalchemy.orm import Session
 
 from volleyflow.api.dependencies import get_db
-from volleyflow.api.routes._attendance import (
-    _get_game_or_404,
-)
 from volleyflow.api.routes._audit import _audit
+from volleyflow.api.routes._locks import (
+    _get_game_or_404,
+    _get_season_or_404,
+    _lock_game,
+)
 from volleyflow.api.routes._money import (
     _sync_season_fee_ledger,
 )
@@ -42,6 +44,17 @@ from volleyflow.schedule import GameStatus
 router = APIRouter()
 
 
+def _lock_game_for_organizer(
+    db: Session, game_id: int, current_player: PlayerRow
+) -> tuple[GameRow, SeasonRow]:
+    game = _get_game_or_404(db, game_id)
+    season = _get_season_or_404(db, game.season_id)
+    _require_organizer(db, season.club_id, current_player)
+    game = _lock_game(db, game, season)
+    _require_organizer(db, season.club_id, current_player)
+    return game, season
+
+
 def _check_venue_cost_limit(total: Decimal) -> None:
     if total > MAX_STORED_DOLLARS:
         raise PricingError("Season venue cost exceeds the storage limit")
@@ -61,10 +74,7 @@ def cancel_game(
     signups for the game stay; billing ignores refunded games. See
     docs/billing-rules.md "Game cancellation".
     """
-    game = _get_game_or_404(db, game_id)
-    season = db.get(SeasonRow, game.season_id)
-    assert season is not None
-    _require_organizer(db, season.club_id, current_player)
+    game, season = _lock_game_for_organizer(db, game_id, current_player)
     if season.settled_at is not None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Season is already settled")
     if game.status != GameStatus.SCHEDULED:
@@ -112,10 +122,7 @@ def set_game_air_conditioning(
     `ac_surcharge`, and every member's and drop-in's charge is corrected
     with an adjustment entry: a drop-in pays the night's real price.
     """
-    game = _get_game_or_404(db, game_id)
-    season = db.get(SeasonRow, game.season_id)
-    assert season is not None  # game.season_id is a foreign key, always valid
-    _require_organizer(db, season.club_id, current_player)
+    game, season = _lock_game_for_organizer(db, game_id, current_player)
     if season.settled_at is not None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Season is already settled")
 
@@ -164,10 +171,7 @@ def update_game(
     settled season, a cancelled game, a date another game already has,
     and a date in the past.
     """
-    game = _get_game_or_404(db, game_id)
-    season = db.get(SeasonRow, game.season_id)
-    assert season is not None
-    _require_organizer(db, season.club_id, current_player)
+    game, season = _lock_game_for_organizer(db, game_id, current_player)
     if season.settled_at is not None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Season is already settled")
     if game.status != GameStatus.SCHEDULED:

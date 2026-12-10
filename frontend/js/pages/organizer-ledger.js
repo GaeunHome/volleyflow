@@ -90,7 +90,7 @@ function setHasSeason(hasSeason) {
         )
       : noClubYetHtml();
   if (hasSeason) {
-    const today = dateKey(new Date());
+    const today = taipeiDateKey();
     // Until the last game has been played, 季末結算 is shown quieter than the
     // two weekly tabs, but still tappable.
     const games = currentSeason.games;
@@ -372,7 +372,7 @@ function moneyRowHtml(playerId, name, gender, split, extraBreakLabel, extraBreak
       <div class="m-act">
         <button type="button" class="paid" onclick="recordFullPayment(this, ${playerId}, ${owe}, ${night})">已收</button>
         <button type="button" class="later" onclick="showPartialInput(this)">部分收款</button>
-        <input type="number" placeholder="金額">
+        <input type="number" placeholder="金額" aria-label="收付款金額">
         <button type="button" class="confirm-partial" onclick="recordPartialPayment(this, ${playerId}, ${night})">確認</button>
       </div>
     `;
@@ -602,7 +602,7 @@ function renderFeeTab() {
   const games = seasonBillableGames(season);
   document.getElementById("fee-share-label").textContent =
     `每人 $${seasonFeeFor(season)} · ${games} 場`;
-  renderFeeNotice(feeNoticeState(season, todayString()));
+  renderFeeNotice(feeNoticeState(season, taipeiDateKey()));
 }
 
 // 繳費通知
@@ -668,7 +668,7 @@ function renderFeeNotice(state) {
  */
 let noticeLoad = 0;
 async function openFeeNotice() {
-  const state = feeNoticeState(currentSeason, todayString());
+  const state = feeNoticeState(currentSeason, taipeiDateKey());
   if (state.kind !== "ready") return;
   const ticket = ++noticeLoad;
   const list = document.getElementById("notice-list");
@@ -745,7 +745,7 @@ function renderDropInGamePicker() {
   const picker = document.getElementById("dropin-game-picker");
   // Tonight's game, else the latest one played, else the first to come.
   // Taiwan's date, not UTC's.
-  const today = todayString();
+  const today = taipeiDateKey();
   const games = currentSeason.games;
   const played = games.filter((g) => g.date <= today);
   const nearest = games.find((g) => g.date === today) || played[played.length - 1] || games[0];
@@ -798,7 +798,7 @@ function renderClosingTab(preview = closingPreview) {
   if (!settled) {
     // Not offered before it is allowed; the server refuses the same
     // cases.
-    const blocked = settleBlocker(season, todayString());
+    const blocked = settleBlocker(season, taipeiDateKey());
     document.getElementById("closing-blocked").hidden = !blocked;
     document.getElementById("closing-blocked").textContent = blocked || "";
     document.getElementById("closing-ready").hidden = !!blocked;
@@ -823,14 +823,13 @@ function renderClosingTab(preview = closingPreview) {
  * the default and writes nothing; a balance already carries over.
  */
 const closingCash = new Map();
-// What the block is showing, so the functions below depend only on what
-// they were given.
-let closingSeason = null;
+let closingRows = [];
 let closingPreview = null;
 
 function clearClosingPreview() {
   settlementRequest = null;
   closingPreview = null;
+  closingRows = [];
   document.getElementById("settle-btn").disabled = true;
   document.getElementById("closing-preview").innerHTML = "";
   renderClosingCash([]);
@@ -851,26 +850,6 @@ function settleBlocker(season, today) {
   return open ? `${monthDay(open.date)} 尚有缺額，補齊後可結算。` : null;
 }
 
-function shiftDate(iso, days) {
-  const d = new Date(`${iso}T00:00:00`);
-  d.setDate(d.getDate() + days);
-  return localIso(d);
-}
-
-function localIso(d) {
-  const pad = (n) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
-
-function todayString() {
-  return localIso(new Date());
-}
-
-function monthDay(iso) {
-  const [, m, d] = iso.split("-");
-  return `${Number(m)}/${Number(d)}`;
-}
-
 /** This member's balance up to this season; positive means the club owes
  * them.
  */
@@ -879,13 +858,11 @@ function closingDue(playerId) {
 }
 
 function renderClosingChoices(season, preview) {
-  closingSeason = season || closingSeason;
-  closingPreview = preview || closingPreview;
-  season = closingSeason;
+  closingPreview = preview;
   // Add the refund the settlement is about to credit, or someone owed
   // exactly their refund would read as 已結清.
   const refundOf = new Map(closingPreview.members.map((m) => [m.player_id, Number(m.refund)]));
-  const rows = season.members
+  closingRows = season.members
     .map((m) => ({
       id: m.id,
       name: m.name,
@@ -894,10 +871,19 @@ function renderClosingChoices(season, preview) {
     }))
     .filter((m) => m.due !== 0);
 
-  document.getElementById("closing-preview").innerHTML = rows.length
-    ? rows.map(closingRowHtml).join("")
+  // A cash choice applies to the signed amount the organizer sees when selecting it.
+  const dueByPlayer = new Map(closingRows.map(({ id, due }) => [id, due]));
+  for (const [id, due] of closingCash) {
+    if (dueByPlayer.get(id) !== due) closingCash.delete(id);
+  }
+  renderClosingSelections();
+}
+
+function renderClosingSelections() {
+  document.getElementById("closing-preview").innerHTML = closingRows.length
+    ? closingRows.map(closingRowHtml).join("")
     : '<div class="empty">所有成員均已結清。</div>';
-  renderClosingCash(rows);
+  renderClosingCash(closingRows);
 }
 
 function closingRowHtml(m) {
@@ -944,10 +930,11 @@ function renderClosingCash(rows) {
 }
 
 function pickClosing(playerId, how) {
-  // The amount is read at settle time, so a refreshed preview is used.
-  if (how === "cash") closingCash.set(playerId, true);
+  const row = closingRows.find((member) => member.id === playerId);
+  if (!row) return;
+  if (how === "cash") closingCash.set(playerId, row.due);
   else closingCash.delete(playerId);
-  renderClosingChoices();
+  renderClosingSelections();
 }
 
 /** Undoes a settlement: each refund is cancelled by an opposite entry.
@@ -979,15 +966,7 @@ async function settleSeason() {
   if (!closingPreview) return;
   if (!confirm("確定結算本季？\n結算後名單與場地費即鎖定，其餘場次無法請假或報名臨打。")) return;
   const btn = document.getElementById("settle-btn");
-  // Read now from the figures on screen; members not in closingCash are
-  // not sent.
-  const refundOf = new Map(closingPreview.members.map((m) => [m.player_id, Number(m.refund)]));
-  const cash = [...closingCash.keys()]
-    .map((id) => ({
-      player_id: id,
-      amount: String(-(closingDue(id) + (refundOf.get(id) || 0))),
-    }))
-    .filter((entry) => entry.amount !== "0");
+  const cash = [...closingCash].map(([player_id, due]) => ({ player_id, amount: String(-due) }));
   try {
     await whileBusy(btn, async () => {
       await postJson(API_BASE, `/seasons/${currentSeason.id}/settle`, { cash });

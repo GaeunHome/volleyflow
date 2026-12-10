@@ -1,6 +1,7 @@
 """Clubs: creating one, reading and renaming it, the clubs a player is in,
 and deleting one."""
 
+from collections import defaultdict
 from decimal import Decimal
 
 from fastapi import (
@@ -17,8 +18,11 @@ from volleyflow.api.routes._attendance import (
     _delete_season_rows,
 )
 from volleyflow.api.routes._audit import _audit
-from volleyflow.api.routes._locks import _lock_club_seasons
-from volleyflow.api.routes._money import _club_balances_up_to_now
+from volleyflow.api.routes._locks import _lock_club_seasons, _lock_games
+from volleyflow.api.routes._money import (
+    _club_balances_up_to_now,
+    _seasons_have_payments,
+)
 from volleyflow.api.routes._people import (
     _get_club_or_404,
     _now,
@@ -37,6 +41,7 @@ from volleyflow.api.schemas import (
 from volleyflow.db.models import (
     ClubMemberRow,
     ClubRow,
+    GameRow,
     LedgerEntryRow,
     PlayerRow,
 )
@@ -183,22 +188,34 @@ def delete_club(
     db: Session = Depends(get_db),
     current_player: PlayerRow = Depends(get_current_player),
 ) -> None:
-    """Deletes a club and every season in it. Refused if any season is
-    settled, as for deleting a season. Players are global and are
-    never deleted; only their membership of this club goes.
+    """Deletes a club and its seasons if none is settled or has payments.
+
+    Players are global. Deleting a club removes its memberships.
     """
     _get_club_or_404(db, club_id)
     _require_organizer(db, club_id, current_player)
 
     seasons = _lock_club_seasons(db, club_id)
+    _require_organizer(db, club_id, current_player)
     if any(s.settled_at is not None for s in seasons):
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST,
             "A season in this club is settled — its books can't be deleted",
         )
 
+    season_ids = [season.id for season in seasons]
+    if _seasons_have_payments(db, season_ids):
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "A season in this club has payments recorded — the club can't be deleted",
+        )
+
+    games = _lock_games(db, GameRow.season_id.in_(season_ids))
+    game_ids_by_season: dict[int, list[int]] = defaultdict(list)
+    for game in games:
+        game_ids_by_season[game.season_id].append(game.id)
     for season in seasons:
-        _delete_season_rows(db, season)
+        _delete_season_rows(db, season, game_ids_by_season[season.id])
     db.query(LedgerEntryRow).filter(LedgerEntryRow.club_id == club_id).delete(
         synchronize_session=False
     )

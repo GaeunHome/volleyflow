@@ -706,35 +706,29 @@ test("only the person's name gives way when a row runs out of room", () => {
 // — see organizer-members.html's promoteFromPool, addGuest, removeMember.
 const { seasonHasStarted } = load();
 
-// describeDate compares against local midnight, not UTC, so these build
-// "today ± n days" the same way rather than through toISOString (UTC) —
-// which is exactly the mismatch that made this flaky in the first place.
-function localDateOffsetBy(days) {
-  const d = new Date();
-  d.setDate(d.getDate() + days);
-  const pad = (n) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
-
 test("a season with no games hasn't started", () => {
   assert.equal(seasonHasStarted({ games: [] }), false);
 });
 
-test("a season whose first game is in the future hasn't started", () => {
-  assert.equal(seasonHasStarted({ games: [{ date: localDateOffsetBy(7) }] }), false);
+test("a season whose first game is in the future hasn't started", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2031-09-29T23:59:00Z") });
+  assert.equal(seasonHasStarted({ games: [{ date: "2031-10-07" }] }), false);
 });
 
-test("a season whose first game already happened has started", () => {
-  assert.equal(seasonHasStarted({ games: [{ date: localDateOffsetBy(-7) }] }), true);
+test("a season whose first game already happened has started", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2031-09-29T23:59:00Z") });
+  assert.equal(seasonHasStarted({ games: [{ date: "2031-09-23" }] }), true);
 });
 
-test("today's game does not count as started yet", () => {
-  assert.equal(seasonHasStarted({ games: [{ date: localDateOffsetBy(0) }] }), false);
+test("today's game does not count as started yet", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2031-09-29T23:59:00Z") });
+  assert.equal(seasonHasStarted({ games: [{ date: "2031-09-30" }] }), false);
 });
 
-test("only the first game in the list decides it, whatever comes later", () => {
-  const past = localDateOffsetBy(-7);
-  const future = localDateOffsetBy(7);
+test("only the first game in the list decides it, whatever comes later", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2031-09-29T23:59:00Z") });
+  const past = "2031-09-23";
+  const future = "2031-10-07";
   assert.equal(seasonHasStarted({ games: [{ date: past }, { date: future }] }), true);
   assert.equal(seasonHasStarted({ games: [{ date: future }, { date: past }] }), false);
 });

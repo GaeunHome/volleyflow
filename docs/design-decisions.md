@@ -88,22 +88,43 @@ row outright.
 
 **One column, one meaning.** Who signed a guest up is fixed for good and
 never reused to mean who pays; the fee is on the guest's own ledger, and
-the person who signed them up is whom the organizer asks.
+the person who signed them up is whom the organizer asks. Active club
+members can cancel a signup or queue place for a guest they bring. The
+organizer can cancel either for any guest.
 
 **A read that decides and a write that acts need a lock between them.**
 Two overlapping "add this member" requests can both read "not a member
 yet" and both insert. `add_member` locks the season row, as signing up
 locks the game.
+Settlement and every ledger write take the same club balance lock before
+reading balances or applying changes. The lock lasts through commit or rollback.
+Write routes authorize the caller before locking and recheck mutable
+permissions under the lock. They acquire the club balance lock first,
+then season and game locks, then dependent rows. A write that affects
+several games takes every affected game lock in ascending ID order
+before writing any dependent row.
+Season and club deletion check for payments after acquiring the club and
+affected season locks. A payment recorded against any affected season
+prevents deletion.
 
 ## Messages
 
 **A message that cannot be taken back is claimed before it is sent.** The
 deadline notices run from a job every ten minutes and the fee notice from
-a button; either can run twice. Each is marked and committed first and
-pushed second, so an overlapping run or a double tap finds nothing left
-to send. The cost is the opposite failure — a crash between the two
-leaves somebody untold — which the organizer can see and fix, where a
-duplicate reminder to pay can only be apologised for.
+a button. Each is marked and committed before sending, so overlapping
+runs and repeated taps skip existing claims. A run that stops after
+claiming a message can leave the recipient untold. The manual fee notice
+clears a claim when LINE rejects the push, so the organizer can retry.
+
+**Scheduled notices report delivery counts.** Each workflow prints one
+line with the numbers of LINE pushes attempted, sent, and failed. An
+interrupted run appends the exception class and exits nonzero. If the
+command exits nonzero before emitting a valid summary, the workflow prints
+`Notice command exited before emitting a delivery summary` and returns
+the command's exit status. A completed run exits nonzero when it attempts
+at least one push and every push fails. A failed delivery leaves its claim
+in place. Cancellation delivery failures retain their tracebacks in the
+restricted API log.
 
 **Notifications are few and private.** The free tier allows 200 pushes a
 month, so every message has to earn its place: no group messages, no crash

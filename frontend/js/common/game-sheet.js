@@ -233,9 +233,9 @@ function coalescedRefresh(load) {
     enqueueRequest(async () => {
       try {
         await load();
-      } catch (e) {
+      } catch {
         // A failed background read changes nothing visible.
-        console.warn("Background refresh failed:", e);
+        console.warn("Background refresh failed");
       } finally {
         busy = false;
       }
@@ -463,8 +463,8 @@ function renderPersonPicker(container, { title, candidates, hint }) {
             : `<div class="or-line"><span>請輸入姓名</span></div>`
         }
         <div class="picker-manual">
-          <input type="text" placeholder="輸入姓名" data-person-name-input>
-          <select data-person-gender-input>
+          <input type="text" placeholder="輸入姓名" aria-label="姓名" data-person-name-input>
+          <select aria-label="性別" data-person-gender-input>
             <option value="">性別</option>
             <option value="male">男</option>
             <option value="female">女</option>
@@ -681,8 +681,8 @@ function renderGameDetail(container, season, game, options) {
               : `<div class="or-line"><span>目前無可選對象，請直接輸入姓名</span></div>`
           }
           <div class="picker-manual">
-            <input type="text" placeholder="輸入姓名" data-sub-name="${absence.id}" value="${escapeHtml(absence.covered_by || "")}">
-            <select data-sub-gender="${absence.id}">
+            <input type="text" placeholder="輸入姓名" aria-label="代打姓名" data-sub-name="${absence.id}" value="${escapeHtml(absence.covered_by || "")}">
+            <select aria-label="代打性別" data-sub-gender="${absence.id}">
               <option value="">性別</option>
               <option value="male"${maleSelected}>男</option>
               <option value="female"${femaleSelected}>女</option>

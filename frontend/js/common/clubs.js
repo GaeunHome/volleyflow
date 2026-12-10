@@ -120,8 +120,7 @@ function paintSelfAvatar(el, person) {
  * is.
  */
 function defaultSeasonId(seasons) {
-  const today = new Date();
-  const iso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+  const iso = taipeiDateKey();
 
   const current = seasons.filter((s) => s.first_game_date <= iso && iso <= s.last_game_date);
   // Seasons may overlap; the one ending soonest is being finished off.
@@ -236,7 +235,7 @@ async function initClubAndSeasonPickers(
   try {
     await loadClubs();
   } catch (e) {
-    console.error("Could not load clubs:", e);
+    console.error("Could not load clubs");
     if (onError) onError(e);
     else onSeasonChange(null);
   }
@@ -257,7 +256,7 @@ async function initClubAndSeasonPickers(
         // the server refuses their writes anyway.
         const visible = clubFilter ? clubs.filter(clubFilter) : clubs;
         applyClubs(visible, meta).catch((e) => {
-          console.error("Could not load seasons:", e);
+          console.error("Could not load seasons");
           if (onError) onError(e);
         });
       },
@@ -355,7 +354,7 @@ async function initClubAndSeasonPickers(
       rememberId(CLUB_STORAGE_KEY, clubEl.value);
       markDeveloperView(shownClubs, clubEl);
       loadSeasons(true).catch((e) => {
-        console.error("Could not load seasons:", e);
+        console.error("Could not load seasons");
         if (onError) onError(e);
       });
     };

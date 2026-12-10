@@ -3,6 +3,7 @@
 httpx.post is monkeypatched so nothing here ever hits the real LINE API.
 """
 
+import logging
 from typing import Any
 
 import httpx
@@ -58,6 +59,20 @@ def test_is_reachable_is_true_for_somebody_who_added_the_account(
     assert line_client.is_reachable("Uabc") is True
     assert captured["url"] == "https://api.line.me/v2/bot/profile/Uabc"
     assert captured["headers"]["Authorization"] == "Bearer test-token"
+
+
+def test_profile_lookup_keeps_the_line_user_id_out_of_http_logs(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setenv("LINE_CHANNEL_ACCESS_TOKEN", "fictional-credential")
+    transport = httpx.MockTransport(lambda _request: httpx.Response(200))
+    with httpx.Client(transport=transport) as client:
+        monkeypatch.setattr(httpx, "get", client.get)
+        with caplog.at_level(logging.INFO):
+            reachable = line_client.is_reachable("Ufictional-line-id")
+
+    assert reachable is True
+    assert "Ufictional-line-id" not in caplog.text
 
 
 def test_is_reachable_is_false_when_line_has_no_profile_for_them(

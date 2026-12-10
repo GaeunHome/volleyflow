@@ -156,10 +156,19 @@ const _API_ERROR_PATTERNS = [
   // Both spellings occur: "Season is already settled" and "Season already
   // settled".
   [/^Season (is )?already settled$/, () => "本季已結算"],
+  [/^Duplicate player in settlement cash$/, () => "同一成員僅能登記一筆結算現金收付。"],
+  [
+    /^Settlement balance changed; reload and try again$/,
+    () => "結算金額已變更。請重新載入頁面並確認金額後再結算。",
+  ],
   [/^Season is not settled$/, () => "本季尚未結算，無需復原"],
   [/^This settlement has already been undone$/, () => "這次結算已經復原過了"],
   [/settled — its books can't be deleted$/, () => "有一季已經結算，帳本不能刪除"],
   [/^This season has payments recorded/, () => "本季已有收款紀錄，無法刪除"],
+  [
+    /^A season in this club has payments recorded — the club can't be deleted$/,
+    () => "球團內有球季已有收款紀錄，無法刪除球團",
+  ],
   [/^Season has ended$/, () => "本季已結束，無法發送繳費通知"],
   [/^The previous season is not settled$/, () => "上一季結算後可發送繳費通知"],
   [

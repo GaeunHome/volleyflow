@@ -30,6 +30,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Build and start
         run: docker compose up --build --detach --wait --wait-timeout 180
@@ -41,14 +43,23 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/clubs)" = 401
 
       - name: Seed through the API
-        run: docker compose exec -T api python scripts/seed_dev.py > /dev/null
+        run: |
+          if ! docker compose exec -T api python scripts/seed_dev.py > /dev/null 2>&1; then
+            echo "Docker smoke test seed failed." >&2
+            exit 1
+          fi
 
       - name: The pages are served
         run: test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:5500/member.html)" = 200
 
+      - name: Show service status on failure
+        if: failure()
+        run: docker compose ps -a
+
       - name: Logs on failure
         if: failure()
-        run: docker compose logs --tail 80 api db
+        # The disposable stack contains only synthetic seed data and local credentials.
+        run: docker compose logs api db
 
       - name: Stop
         if: always()

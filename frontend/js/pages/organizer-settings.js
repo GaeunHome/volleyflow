@@ -63,13 +63,6 @@ function factIcon(name) {
   return `<span class="st-ic"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${FACT_ICONS[name]}</svg></span>`;
 }
 
-/** Today in the browser's calendar (Taiwan's for this app's users);
- * toISOString would give UTC's.
- */
-function todayKey() {
-  return dateKey(new Date());
-}
-
 /** The season's games as an even grid, seven to a row, shared by the 場次
  * card, the 修改預定 sheet and the wizard. `items` are {iso, on, past, off};
  * `attr` names the data attribute a tappable cell carries.
@@ -83,7 +76,7 @@ function dayGridHtml(items, o = {}) {
           o.lockPast && items.some((it) => it.past) ? '<span><i class="past"></i>已結束</span>' : ""
         }</div>`;
   const cells = items.map((it) => {
-    const d = new Date(`${it.iso}T00:00:00`);
+    const { month, day } = describeDate(it.iso);
     const locked = (o.lockPast && it.past) || it.off;
     const cls =
       "day-cell" +
@@ -92,7 +85,7 @@ function dayGridHtml(items, o = {}) {
       (it.off ? " off" : "") +
       (o.removing ? " removing" : "");
     const act = o.attr && !locked ? ` ${o.attr}="${it.iso}"` : "";
-    return `<button type="button" class="${cls}"${act}${act ? "" : " disabled"} aria-pressed="${!!it.on}" aria-label="${d.getMonth() + 1}/${d.getDate()}${it.on ? " 冷氣" : ""}"><b>${d.getDate()}</b><small>${d.getMonth() + 1}月</small>${o.removing ? '<span class="del" aria-hidden="true">✕</span>' : ""}</button>`;
+    return `<button type="button" class="${cls}"${act}${act ? "" : " disabled"} aria-pressed="${!!it.on}" aria-label="${month}/${day}${it.on ? " 冷氣" : ""}"><b>${day}</b><small>${month}月</small>${o.removing ? '<span class="del" aria-hidden="true">✕</span>' : ""}</button>`;
   });
   return `${legend}<div class="day-grid">${cells.join("")}</div>`;
 }
@@ -243,7 +236,7 @@ function showWizardStep(step) {
   if (step === 2 && wizardDates.length === 0) {
     // Default to the next occurrence of the chosen weekday.
     const start = document.getElementById("g-start");
-    if (!start.value) start.value = new Date().toISOString().slice(0, 10);
+    if (!start.value) start.value = taipeiDateKey();
   }
   if (step === 3) loadClubRoster();
   if (step === 4) renderConfirm();
@@ -735,9 +728,9 @@ function renderSeasonTab(season) {
 
   const dates = season.games.map((g) => g.date).sort();
   document.getElementById("season-title").textContent = seasonSpanLabel(dates);
-  const weekdays = new Set(dates.map((d) => new Date(`${d}T00:00:00`).getDay()));
-  const weekly = weekdays.size === 1 && dates.length ? `每${describeDate(dates[0]).weekday}・` : "";
-  const cancelled = season.games.filter((g) => g.status !== "scheduled").length;
+  const weekdays = new Set(dates.map((date) => describeDate(date).weekday));
+  const weekly = weekdays.size === 1 ? `每${[...weekdays][0]}・` : "";
+  const cancelled = season.games.filter(isGameCancelled).length;
   document.getElementById("season-meta").textContent =
     `${weekly}共 ${dates.length} 場次${cancelled ? `，其中 ${cancelled} 場已取消` : ""}`;
 
@@ -791,9 +784,8 @@ function renderSeasonTab(season) {
   const last = dates[dates.length - 1];
   let sub = "已開放";
   if (last) {
-    const opens = new Date(`${last}T00:00:00`);
-    opens.setDate(opens.getDate() - 21);
-    if (opens > new Date()) sub = `${opens.getMonth() + 1}/${opens.getDate()} 開放`;
+    const opens = shiftDate(last, -21);
+    if (opens > taipeiDateKey()) sub = `${monthDay(opens)} 開放`;
   }
   document.getElementById("settle-sub").textContent = sub;
 }
@@ -830,7 +822,7 @@ let acDates = new Set();
 let acSeason = null;
 
 function acItems(season, chosen) {
-  const today = todayKey();
+  const today = taipeiDateKey();
   return season.games
     .slice()
     .sort((a, b) => (a.date < b.date ? -1 : 1))
@@ -853,7 +845,7 @@ function renderAcDates(season) {
     `預定 ${cooled} 場・每場冷氣費用 $${Number(season.ac_surcharge).toLocaleString("en-US")}`;
   document.getElementById("ac-grid").innerHTML = dayGridHtml(acItems(season), { lockPast: true });
   // Only while a game is still to come.
-  const today = todayKey();
+  const today = taipeiDateKey();
   const correctable = season.games.some((g) => g.date >= today && g.status === "scheduled");
   document.getElementById("forecast-open").hidden = season.settled_at !== null || !correctable;
 }
@@ -987,7 +979,6 @@ async function saveAcDates() {
  */
 function gameRowHtml(g, pricesAc) {
   const info = describeDate(g.date);
-  const d = new Date(`${g.date}T00:00:00`);
   const notes = [];
   const status = gameStatusLabel(g.status);
   if (status) notes.push(`<small class="off">${status}</small>`);
@@ -1002,11 +993,11 @@ function gameRowHtml(g, pricesAc) {
       ? `<span class="ac-tag">${snowIcon(13)}冷氣</span>`
       : "";
   const price = g.status === "cancelled_refunded" ? "—" : `$${g.share}`;
-  return `<button type="button" class="lrow" onclick="openGameSheet(${g.id})"><span class="st-gdate"><b>${d.getMonth() + 1}/${d.getDate()}<span>${info.weekday}</span></b>${notes.join("")}</span>${ac}<span class="st-price-cell">${price}</span>${LIST_GO}</button>`;
+  return `<button type="button" class="lrow" onclick="openGameSheet(${g.id})"><span class="st-gdate"><b>${info.month}/${info.day}<span>${info.weekday}</span></b>${notes.join("")}</span>${ac}<span class="st-price-cell">${price}</span>${LIST_GO}</button>`;
 }
 
 function renderGames(season) {
-  const today = todayKey();
+  const today = taipeiDateKey();
   const sorted = season.games.slice().sort((a, b) => (a.date < b.date ? -1 : 1));
   const upcoming = sorted.filter((g) => g.date >= today);
   const past = sorted.filter((g) => g.date < today);
@@ -1045,7 +1036,7 @@ function openGameSheet(gameId) {
   if (!game) return;
   const settled = currentSeason.settled_at !== null;
   const scheduled = game.status === "scheduled";
-  const past = game.date < todayKey();
+  const past = game.date < taipeiDateKey();
   const editable = !settled && scheduled && !past;
   const cancellable = !settled && scheduled;
   dateSheetGameId = gameId;

@@ -1,11 +1,15 @@
 """FastAPI application entry point."""
 
+import logging
 import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from volleyflow.api.access_logging import AccessLogFilter
 from volleyflow.api.error_reporting import ErrorReportingMiddleware, store_error_event
 from volleyflow.api.routes import router
 from volleyflow.pricing import PricingError
@@ -14,11 +18,24 @@ from volleyflow.pricing import PricingError
 # unless VOLLEYFLOW_DOCS=1 (local only).
 _DOCS_ENABLED = os.environ.get("VOLLEYFLOW_DOCS") == "1"
 
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    access_logger = logging.getLogger("uvicorn.access")
+    redact_tokens = AccessLogFilter()
+    access_logger.addFilter(redact_tokens)
+    try:
+        yield
+    finally:
+        access_logger.removeFilter(redact_tokens)
+
+
 app = FastAPI(
     title="VolleyFlow",
     docs_url="/docs" if _DOCS_ENABLED else None,
     redoc_url="/redoc" if _DOCS_ENABLED else None,
     openapi_url="/openapi.json" if _DOCS_ENABLED else None,
+    lifespan=_lifespan,
 )
 
 # The frontend is served from GitHub Pages, a different origin.

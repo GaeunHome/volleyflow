@@ -70,9 +70,12 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
 
-      # Its stdout lists every table with its row count.
       - name: Back up production
-        run: uv run python scripts/backup_db.py --out "$RUNNER_TEMP/production.json" > /dev/null
+        run: |
+          if ! uv run python scripts/backup_db.py --out "$RUNNER_TEMP/production.json" > /dev/null 2>&1; then
+            echo "Production backup failed." >&2
+            exit 1
+          fi
         env:
           DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
 
@@ -90,9 +93,16 @@ jobs:
             echo "The restore failed. Its output is withheld because it quotes production rows." >&2
             exit 1
           fi
-          uv run python scripts/backup_db.py --out "$RUNNER_TEMP/restored.json" > /dev/null
+          if ! uv run python scripts/backup_db.py --out "$RUNNER_TEMP/restored.json" > /dev/null 2>&1; then
+            echo "Backup of the restored database failed." >&2
+            exit 1
+          fi
         env:
           DATABASE_URL: ${{ env.SCRATCH_DATABASE_URL }}
 
       - name: Compare
-        run: uv run python scripts/compare_dumps.py "$RUNNER_TEMP/production.json" "$RUNNER_TEMP/restored.json"
+        run: |
+          if ! uv run python scripts/compare_dumps.py "$RUNNER_TEMP/production.json" "$RUNNER_TEMP/restored.json" 2> /dev/null; then
+            echo "Backup comparison failed." >&2
+            exit 1
+          fi

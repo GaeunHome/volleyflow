@@ -1,11 +1,52 @@
 """Shared test setup helpers for API tests."""
 
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import event
+from sqlalchemy.engine import Connection
 
 from volleyflow.api.invites import invite_token
+from volleyflow.db.engine import get_engine
+
+
+@contextmanager
+def capture_postgres_sql() -> Iterator[list[tuple[str, int]]]:
+    statements: list[tuple[str, int]] = []
+
+    def track(_conn: Connection, cursor: Any, sql: str, *_args: object) -> None:
+        statements.append((" ".join(sql.split()), cursor.rowcount))
+
+    engine = get_engine()
+    event.listen(engine, "after_cursor_execute", track)
+    try:
+        yield statements
+    finally:
+        event.remove(engine, "after_cursor_execute", track)
+
+
+def assert_games_locked_before_writes(
+    statements: list[tuple[str, int]], *, game_count: int
+) -> None:
+    before_write: list[str] = []
+    for sql, rows in statements:
+        if sql.startswith(("INSERT ", "UPDATE ", "DELETE ")):
+            break
+        if "FROM clubs " in sql and sql.endswith("FOR NO KEY UPDATE"):
+            before_write.append("club")
+        elif "FROM seasons " in sql and sql.endswith("FOR UPDATE"):
+            before_write.append("seasons")
+        elif "FROM games " in sql and sql.endswith("FOR UPDATE"):
+            assert sql.endswith("ORDER BY games.id FOR UPDATE"), sql
+            assert rows == game_count
+            before_write.append("games")
+    else:
+        pytest.fail("Expected a write after acquiring game locks")
+    assert before_write == ["club", "seasons", "games"]
 
 
 def auth_headers(token: str) -> dict[str, str]:

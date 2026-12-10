@@ -49,3 +49,27 @@ test("another season starts from its own next game", () => {
 
   assert.match(el.innerHTML, /2031 年 9 月/);
 });
+
+test("test_taipei_game_on_a_device_skipped_date_stays_selectable", (t) => {
+  const original = process.env.TZ;
+  process.env.TZ = "Pacific/Apia";
+  t.after(() => {
+    if (original === undefined) delete process.env.TZ;
+    else process.env.TZ = original;
+  });
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2011-12-30T15:59:00Z") });
+  const { renderMonthCalendar } = load();
+  const calendar = makeElement();
+  const picked = [];
+
+  renderMonthCalendar(calendar, [{ id: 17, date: "2011-12-30" }], (id) => picked.push(id));
+  calendar.onclick({
+    target: {
+      closest: (selector) =>
+        selector === ".mcal-cell.has-game" ? { dataset: { gameId: "17" } } : null,
+    },
+  });
+
+  assert.match(calendar.innerHTML, /class="mcal-cell today has-game" data-game-id="17"/);
+  assert.deepEqual(picked, [17]);
+});

@@ -24,6 +24,57 @@ test("settling without a preview exits before confirmation or a write", async ()
   }
 });
 
+for (const [scenario, updated] of [
+  ["amount", "-110"],
+  ["direction", "235"],
+]) {
+  test(`test_refreshed_cash_${scenario}_clears_only_the_changed_selection`, async () => {
+    const api = load("organizer-ledger.html");
+    const members = [
+      { id: 2, name: "Bob" },
+      { id: 3, name: "Alice" },
+    ];
+    const season = { id: 5, settled_at: null, members, games: [] };
+    const preview = { members: members.map(({ id }) => ({ player_id: id, refund: "0" })) };
+    let amount = "-235";
+    const requests = [];
+    globalThis.fetch = async (url, options) => {
+      if (url.endsWith("/settle")) {
+        requests.push(JSON.parse(options.body));
+        return { ok: false, status: 409, json: async () => ({}) };
+      }
+      let body = [];
+      if (url.endsWith("/seasons/5")) body = season;
+      if (url.endsWith("/settlement")) body = preview;
+      if (url.includes("/balances?")) {
+        body = members.map(({ id }) => ({
+          player_id: id,
+          through_season: id === 2 ? amount : "-100",
+        }));
+      }
+      return { ok: true, json: async () => body };
+    };
+
+    await api.loadLedger(5);
+    await new Promise(setImmediate);
+    api.pickClosing(2, "cash");
+    api.pickClosing(3, "cash");
+    assert.equal(api.elements["closing-cash"].textContent, "+$335");
+
+    amount = updated;
+    await api.loadLedger(5);
+    await new Promise(setImmediate);
+    await api.settleSeason();
+
+    assert.match(
+      api.elements["closing-preview"].innerHTML,
+      /aria-checked="true"\s+class="selected"\s+onclick="pickClosing\(2, 'keep'\)"/
+    );
+    assert.equal(api.elements["closing-cash"].textContent, "+$100");
+    assert.deepEqual(requests, [{ cash: [{ player_id: 3, amount: "100" }] }]);
+  });
+}
+
 test("the ledger opens its selected tab while settlement waits for its preview", async () => {
   for (const [hash, selected] of [
     ["", "dropin"],
@@ -155,6 +206,20 @@ test("settling opens three weeks before the last game", () => {
 
   assert.equal(settleBlocker(season, "2026-12-01"), "12/2 起可結算（最後一場前 3 週）。");
   assert.equal(settleBlocker(season, "2026-12-02"), null);
+});
+
+test("test_taipei_settlement_window_opens_on_the_device_skipped_date", (t) => {
+  const deviceZone = process.env.TZ;
+  process.env.TZ = "Pacific/Apia";
+  t.after(() => {
+    if (deviceZone === undefined) delete process.env.TZ;
+    else process.env.TZ = deviceZone;
+  });
+  const { settleBlocker } = load("organizer-ledger.html");
+  const season = seasonEnding("2012-01-20");
+
+  assert.match(settleBlocker(season, "2011-12-29"), /^12\/30 起可結算/);
+  assert.equal(settleBlocker(season, "2011-12-30"), null);
 });
 
 test("an open slot still to come holds it back; one already played does not", () => {

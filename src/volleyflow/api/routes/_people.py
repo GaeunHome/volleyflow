@@ -46,12 +46,7 @@ def _get_or_create_player(db: Session, club_id: int, name: str) -> PlayerRow:
     membership) if there is none. Names are unique within a club, not
     globally.
     """
-    player = (
-        db.query(PlayerRow)
-        .join(ClubMemberRow, ClubMemberRow.player_id == PlayerRow.id)
-        .filter(ClubMemberRow.club_id == club_id, PlayerRow.name == name)
-        .first()
-    )
+    player = _find_player_by_name(db, club_id, name)
     if player is None:
         player = PlayerRow(name=name)
         db.add(player)
@@ -100,13 +95,18 @@ def _unique_display_name(
         suffix += 1
 
 
-def _get_player_by_name(db: Session, club_id: int, name: str) -> PlayerRow:
-    player = (
+def _find_player_by_name(db: Session, club_id: int, name: str) -> PlayerRow | None:
+    return (
         db.query(PlayerRow)
         .join(ClubMemberRow, ClubMemberRow.player_id == PlayerRow.id)
         .filter(ClubMemberRow.club_id == club_id, PlayerRow.name == name)
+        .populate_existing()
         .first()
     )
+
+
+def _get_player_by_name(db: Session, club_id: int, name: str) -> PlayerRow:
+    player = _find_player_by_name(db, club_id, name)
     if player is None:
         raise HTTPException(
             status.HTTP_404_NOT_FOUND, f"No player named {name!r} in this club"
@@ -115,7 +115,7 @@ def _get_player_by_name(db: Session, club_id: int, name: str) -> PlayerRow:
 
 
 def _get_player_or_404(db: Session, player_id: int) -> PlayerRow:
-    player = db.get(PlayerRow, player_id)
+    player = db.get(PlayerRow, player_id, populate_existing=True)
     if player is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"No player with id {player_id}")
     return player
@@ -190,7 +190,11 @@ def _runs_club(db: Session, club_id: int, player: PlayerRow) -> bool:
     """
     if is_developer(player):
         return True
-    membership = db.get(ClubMemberRow, {"club_id": club_id, "player_id": player.id})
+    membership = db.get(
+        ClubMemberRow,
+        {"club_id": club_id, "player_id": player.id},
+        populate_existing=True,
+    )
     return membership is not None and membership.role == "organizer"
 
 
@@ -201,7 +205,9 @@ def _require_club_access(db: Session, club_id: int, current_player: PlayerRow) -
     if is_developer(current_player):
         return
     membership = db.get(
-        ClubMemberRow, {"club_id": club_id, "player_id": current_player.id}
+        ClubMemberRow,
+        {"club_id": club_id, "player_id": current_player.id},
+        populate_existing=True,
     )
     if membership is None:
         raise HTTPException(
@@ -276,25 +282,27 @@ def _require_self_or_organizer(
 
 
 def _require_may_sign_up(
-    db: Session, club_id: int, current_player: PlayerRow, target: PlayerRow
+    db: Session, club_id: int, current_player: PlayerRow, target: PlayerRow | None
 ) -> None:
     """A club member may sign up anyone without a LINE account (a friend
     they bring cannot act for themselves). Somebody with an account
     may only be signed up by themselves or the organizer: a drop-in
     costs money, and nobody may commit a real user to it.
     """
-    if current_player.id == target.id:
+    if target is not None and current_player.id == target.id:
         return
     if _runs_club(db, club_id, current_player):
         return
     membership = db.get(
-        ClubMemberRow, {"club_id": club_id, "player_id": current_player.id}
+        ClubMemberRow,
+        {"club_id": club_id, "player_id": current_player.id},
+        populate_existing=True,
     )
     if membership is None or membership.status != "active":
         raise HTTPException(
             status.HTTP_403_FORBIDDEN, "You are not a member of this club"
         )
-    if membership.role == "organizer" or target.line_user_id is None:
+    if membership.role == "organizer" or target is None or target.line_user_id is None:
         return
     raise HTTPException(
         status.HTTP_403_FORBIDDEN,

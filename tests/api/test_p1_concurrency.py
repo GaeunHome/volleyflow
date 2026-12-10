@@ -6,23 +6,25 @@ from dataclasses import dataclass
 from datetime import timedelta
 from decimal import Decimal
 from threading import Event
+from time import monotonic, sleep
 from typing import Any
 
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, event
+from sqlalchemy import delete, event, text
 from sqlalchemy.orm import Session
 
 from tests.api.factories import create_club, start_season
 from volleyflow.api import auth
 from volleyflow.api.main import app
-from volleyflow.api.routes import attendance, games, season_settlement, seasons
+from volleyflow.api.routes import attendance, games, money, season_settlement, seasons
 from volleyflow.api.routes._people import _today_in_taiwan
 from volleyflow.api.schemas import (
     AbsenceCreate,
     DropInCreate,
     GameUpdate,
+    PaymentCreate,
     SeasonSettleRequest,
     SeasonUpdate,
     WaitlistPromote,
@@ -135,7 +137,8 @@ def _overlap(
 
     def mark_decision(_conn: Any, _cursor: Any, statement: str, *_args: Any) -> None:
         sql = " ".join(statement.split())
-        if unlocked_gate in sql or ("FROM seasons " in sql and " FOR UPDATE" in sql):
+        club_lock = "FROM clubs WHERE " in sql and " FOR NO KEY UPDATE" in sql
+        if unlocked_gate in sql or club_lock:
             second_ready.set()
 
     def run(operation: Operation, *, pauses: bool) -> int:
@@ -178,8 +181,13 @@ def test_concurrent_settlement_books_one_refund_and_cash_payment(court: Court) -
         },
     )
     assert response.status_code == 200, response.text
+    player_id = season["member_ids"][0]
+    payment = court.client.post(
+        f"/clubs/{court.club_id}/players/{player_id}/payments", json={"amount": "500"}
+    )
+    assert payment.status_code == 200, payment.text
     payload = SeasonSettleRequest.model_validate(
-        {"cash": [{"player_id": season["member_ids"][0], "amount": "-125"}]}
+        {"cash": [{"player_id": player_id, "amount": "-500"}]}
     )
 
     def settle(db: Session, actor: PlayerRow) -> object:
@@ -194,6 +202,102 @@ def test_concurrent_settlement_books_one_refund_and_cash_payment(court: Court) -
             entries.filter_by(entry_type=EntryType.ABSENCE_REFUND).count(),
             entries.filter_by(entry_type=EntryType.PAYMENT).count(),
         ) == ((200, 400), 1, 1)
+
+
+@pytest.mark.parametrize("scoped", [True, False])
+def test_settlement_waiting_for_a_payment_rejects_the_stale_cash(
+    court: Court, scoped: bool
+) -> None:
+    season = court.season()
+    sid, player_id = season["id"], season["member_ids"][0]
+    cash = SeasonSettleRequest.model_validate(
+        {"cash": [{"player_id": player_id, "amount": "500"}]}
+    )
+    payment = PaymentCreate(amount=Decimal("125"), season_id=sid if scoped else None)
+
+    def record(db: Session, actor: PlayerRow) -> object:
+        return money.record_payment(court.club_id, player_id, payment, db, actor)
+
+    def settle(db: Session, actor: PlayerRow) -> object:
+        return season_settlement.settle_season(sid, cash, db, actor)
+
+    outcomes = _overlap(court, record, settle, unlocked_gate="UPDATE seasons SET")
+
+    assert outcomes == (200, 409)
+    with get_session() as db:
+        assert db.get_one(SeasonRow, sid).settled_at is None
+        payments = db.query(LedgerEntryRow).filter_by(
+            season_id=payment.season_id,
+            player_id=player_id,
+            entry_type=EntryType.PAYMENT,
+        )
+        assert [row.amount for row in payments] == [Decimal("125")]
+
+
+def test_unscoped_payment_during_settlement_waits_for_the_club_lock(
+    court: Court, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    season = court.season()
+    sid, player_id = season["id"], season["member_ids"][0]
+    cash = SeasonSettleRequest.model_validate(
+        {"cash": [{"player_id": player_id, "amount": "500"}]}
+    )
+    balance_read = Event()
+    payment_ready = Event()
+    payment_pid = None
+    fee_dues = season_settlement._fee_dues
+
+    def pause_after_read(db: Session, row: SeasonRow, selected: list[int]):
+        dues = fee_dues(db, row, selected)
+        assert dues[player_id][2] == Decimal("-500")
+        settlement_pid = db.scalar(text("SELECT pg_backend_pid()"))
+        balance_read.set()
+        assert payment_ready.wait(10)
+        assert settlement_pid != payment_pid
+        deadline = monotonic() + 10
+        while monotonic() < deadline:
+            blockers = db.scalar(
+                text("SELECT pg_blocking_pids(:pid)"), {"pid": payment_pid}
+            )
+            if settlement_pid in blockers:
+                return dues
+            assert not payment.done(), (
+                "payment commits before settlement releases the lock"
+            )
+            sleep(0.01)
+        pytest.fail("payment does not wait on the settlement connection")
+
+    def settle():
+        with get_session() as db:
+            return season_settlement.settle_season(
+                sid, cash, db, db.get_one(PlayerRow, court.organizer_id)
+            )
+
+    def record():
+        nonlocal payment_pid
+        with get_session() as db:
+            assert balance_read.wait(10)
+            payment_pid = db.scalar(text("SELECT pg_backend_pid()"))
+            payment_ready.set()
+            return money.record_payment(
+                court.club_id,
+                player_id,
+                PaymentCreate(amount=Decimal("125")),
+                db,
+                db.get_one(PlayerRow, court.organizer_id),
+            )
+
+    monkeypatch.setattr(season_settlement, "_fee_dues", pause_after_read)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        payment = pool.submit(record)
+        settlement = pool.submit(settle)
+        settled, paid = settlement.result(25), payment.result(25)
+
+    assert paid.season_id is None
+    assert paid.recorded_at >= settled.settled_at
+    balances = court.client.get(f"/clubs/{court.club_id}/balances?season_id={sid}")
+    [balance] = balances.json()
+    assert Decimal(balance["through_season"]) == Decimal("125")
 
 
 def test_settlement_racing_with_an_uncovered_absence_is_refused(court: Court) -> None:

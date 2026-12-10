@@ -56,6 +56,31 @@ jobs:
       - name: Workflow files parse
         run: uv run python scripts/check_workflows.py
 
+      # Connection errors can quote individual parts of the dev URL.
+      - name: Mask dev connection details
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "DATABASE_URL (the Neon dev branch) is not set" >&2
+            exit 1
+          fi
+          python3 - <<'EOF'
+          import os
+          from urllib.parse import unquote, urlsplit
+
+          try:
+              url = urlsplit(os.environ["DATABASE_URL"])
+              parts = (url.hostname, url.username, url.password, url.path.removeprefix("/"))
+          except ValueError:
+              raise SystemExit("Development DATABASE_URL is invalid.") from None
+          for part in parts:
+              if part:
+                  for value in dict.fromkeys((part, unquote(part))):
+                      escaped = value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+                      print(f"::add-mask::{escaped}")
+          EOF
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+
       # The Postgres tests run against the Neon dev branch, so its schema is
       # brought up to date first. The in-memory tests build their schema
       # from the models and would not notice a missing migration.
@@ -86,9 +111,10 @@ jobs:
             echo "PRODUCTION_DATABASE_URL is not set — refusing to deploy" >&2
             exit 1
           fi
-          uv run alembic current
-          uv run alembic upgrade head
-          uv run alembic current
+          if ! uv run alembic upgrade head > /dev/null 2>&1; then
+            echo "Production database migration failed." >&2
+            exit 1
+          fi
         env:
           DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
 
@@ -96,4 +122,10 @@ jobs:
       # after everything above has passed.
       - name: Deploy to Render
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-        run: curl -fsS -X POST "${{ secrets.RENDER_DEPLOY_HOOK_URL }}"
+        run: |
+          if ! curl -fs -X POST -- "$RENDER_DEPLOY_HOOK_URL" > /dev/null 2>&1; then
+            echo "Render deploy request failed." >&2
+            exit 1
+          fi
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}

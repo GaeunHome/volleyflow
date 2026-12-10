@@ -285,10 +285,8 @@ async function fillClubNextGame(clubId) {
       await apiFetch(`${API_BASE}/seasons/${seasons[0].id}`, { headers })
     ).json();
 
-    // Local date: toISOString() would give the UTC date.
-    const now = new Date();
-    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-    const next = (season.games || []).find((g) => g.date >= today && g.status !== "cancelled");
+    const today = taipeiDateKey();
+    const next = (season.games || []).find((g) => g.date >= today && !isGameCancelled(g));
     if (!next) {
       el.textContent = "本季已結束";
       return;

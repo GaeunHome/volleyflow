@@ -34,6 +34,24 @@ test("a token with most of its hour left is fresh", () => {
   assert.equal(lineTokenIsFresh(), true);
 });
 
+test("a failed LINE identity lookup keeps private details out of the console", (t) => {
+  const { authHeader } = load();
+  const warning = t.mock.method(console, "warn", () => {});
+  globalThis.liff = {
+    isLoggedIn() {
+      throw new Error("fictional-token Ufictional-line-id Veylo");
+    },
+  };
+
+  const headers = authHeader();
+
+  assert.deepEqual(headers, {});
+  assert.deepEqual(
+    warning.mock.calls.map((call) => call.arguments),
+    [["No LIFF identity available"]]
+  );
+});
+
 test("a token past its hour is not", () => {
   const { lineTokenIsFresh } = load();
   globalThis.liff = liffWithToken(-5, []);

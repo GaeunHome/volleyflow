@@ -6,8 +6,10 @@ tested is that the change and its record arrive together, with the names
 and amounts as they were — and that only the developer can read either.
 """
 
+import re
+import traceback
 from collections.abc import Iterator
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -26,6 +28,8 @@ from volleyflow.api.dependencies import get_db
 from volleyflow.api.error_reporting import ErrorReportingMiddleware, store_error_event
 from volleyflow.api.routes._people import _today_in_taiwan
 from volleyflow.db.models import ErrorEventRow
+
+_INVITE_ERROR = "Veylo Ufictional-line-id fictional-credential" + "\ncrash detail" * 40
 
 
 def _developer(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
@@ -501,7 +505,104 @@ def _crashing_app(db_session: Session) -> FastAPI:
     def boom() -> None:
         raise RuntimeError("kaboom")
 
+    @app.get("/invites/{token}")
+    def invite() -> None:
+        raise RuntimeError(_INVITE_ERROR)
+
     return app
+
+
+def test_production_crash_keeps_restricted_diagnostics(
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.delenv("VOLLEYFLOW_DEV_LOGIN", raising=False)
+    crashing = TestClient(_crashing_app(db_session), raise_server_exceptions=False)
+
+    response = crashing.get(
+        "/invites/fictional-invite-token",
+        headers={"Referer": "https://example.invalid/fictional-session-token"},
+    )
+
+    assert response.status_code == 500
+    assert response.json() == {"detail": "Internal server error"}
+    entry = db_session.query(ErrorEventRow).one()
+    reference, _, _ = entry.message.partition(": ")
+    [record] = [r for r in caplog.records if r.name == "volleyflow.errors"]
+
+    assert re.fullmatch(r"error-[0-9a-f]{32}", reference)
+    assert entry.path == "/invites/{token}"
+    assert entry.page is None
+    assert entry.error_type == "RuntimeError"
+    assert entry.message == f"{reference}: {_INVITE_ERROR}"[:500]
+    assert reference in record.getMessage()
+    assert entry.path in record.getMessage()
+    assert entry.location in record.getMessage()
+    assert record.exc_info is not None
+    assert "Traceback (most recent call last)" in caplog.text
+    assert _INVITE_ERROR in caplog.text
+    assert "fictional-invite-token" not in caplog.text
+    assert "fictional-session-token" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "error"),
+    [
+        ("POST", "/absences", "kaboom"),
+        ("GET", "/invites/fictional-invite-token", _INVITE_ERROR),
+    ],
+)
+def test_local_login_crash_returns_the_last_25_traceback_lines(
+    method: str,
+    path: str,
+    error: str,
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setenv("VOLLEYFLOW_DEV_LOGIN", "1")
+    crashing = TestClient(_crashing_app(db_session), raise_server_exceptions=False)
+
+    response = crashing.request(method, path)
+
+    assert response.status_code == 500
+    [record] = [r for r in caplog.records if r.name == "volleyflow.errors"]
+    assert record.exc_info is not None
+    traceback_lines = "".join(traceback.format_exception(*record.exc_info)).splitlines()
+    assert response.json() == {
+        "detail": f"RuntimeError: {error}",
+        "traceback": traceback_lines[-25:],
+    }
+
+
+def test_developer_reads_legacy_error_fields_as_stored(
+    client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dev = _developer(client, monkeypatch)
+    db_session.add(
+        ErrorEventRow(
+            occurred_at=datetime.now(UTC).replace(tzinfo=None),
+            method="GET",
+            path="/invites/fictional-invite-token",
+            page="fictional-session-token",
+            error_type="RuntimeError",
+            message="Veylo Ufictional-line-id fictional-credential",
+            location="(unknown location)",
+        )
+    )
+    db_session.commit()
+
+    response = client.get("/developer/errors", headers=auth_headers(dev["token"]))
+
+    assert response.status_code == 200
+    [kept] = response.json()
+    assert kept["error_type"] == "RuntimeError"
+    assert (kept["path"], kept["page"], kept["message"]) == (
+        "/invites/fictional-invite-token",
+        "fictional-session-token",
+        "Veylo Ufictional-line-id fictional-credential",
+    )
 
 
 def test_a_crash_is_kept_with_where_it_came_from(
@@ -525,7 +626,7 @@ def test_a_crash_is_kept_with_where_it_came_from(
         "member.html",
     )
     assert kept["error_type"] == "RuntimeError"
-    assert kept["message"] == "kaboom"
+    assert re.fullmatch(r"error-[0-9a-f]{32}: kaboom", kept["message"])
     assert "test_audit_and_errors.py" not in kept["location"], (
         "only this project's frames"
     )

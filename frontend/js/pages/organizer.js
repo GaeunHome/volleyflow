@@ -261,7 +261,7 @@ function renderHero(season) {
     expected < season.minimum_roster
       ? `<span class="meta-pill" style="color:var(--warn)">低於最低門檻 <strong>${season.minimum_roster}</strong></span>`
       : `<span class="meta-pill">最低門檻 <strong>${season.minimum_roster}</strong> 人</span>`;
-  const cancelled = game.status !== "scheduled";
+  const cancelled = isGameCancelled(game);
   // The same card as the member page; 名單 leads because it is where the
   // organizer works.
   wrap.innerHTML = renderGameHero(season, game, {

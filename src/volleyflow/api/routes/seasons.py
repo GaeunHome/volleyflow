@@ -24,9 +24,14 @@ from volleyflow.api.routes._attendance import (
     _within_change_deadline,
 )
 from volleyflow.api.routes._audit import _audit, _audit_attendance, _season_span
-from volleyflow.api.routes._locks import _lock_season, _lock_season_games
+from volleyflow.api.routes._locks import (
+    _lock_club_balance,
+    _lock_season_for_organizer,
+    _lock_season_games,
+)
 from volleyflow.api.routes._money import (
     _previous_season,
+    _seasons_have_payments,
     _sync_season_fee_ledger,
 )
 from volleyflow.api.routes._people import (
@@ -60,12 +65,10 @@ from volleyflow.db.models import (
     AbsenceRow,
     DropInRow,
     GameRow,
-    LedgerEntryRow,
     PlayerRow,
     SeasonMemberRow,
     SeasonRow,
 )
-from volleyflow.ledger import EntryType
 from volleyflow.pricing import share_per_game
 from volleyflow.schedule import GameStatus, Season
 from volleyflow.settlement import (
@@ -88,22 +91,13 @@ def delete_season(
     auditable, and once anybody has paid into it, because a payment is
     cash the organizer really received.
     """
-    season = _lock_season(db, season_id)
-    _require_organizer(db, season.club_id, current_player)
+    season = _lock_season_for_organizer(db, season_id, current_player)
     if season.settled_at is not None:
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST,
             "This season is settled — its books can't be deleted",
         )
-    paid_into = (
-        db.query(LedgerEntryRow.id)
-        .filter(
-            LedgerEntryRow.season_id == season_id,
-            LedgerEntryRow.entry_type == EntryType.PAYMENT,
-        )
-        .first()
-    )
-    if paid_into is not None:
+    if _seasons_have_payments(db, [season_id]):
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST,
             "This season has payments recorded — it can't be deleted",
@@ -116,7 +110,8 @@ def delete_season(
         season.club_id,
         detail=_season_span(db, season),
     )
-    _delete_season_rows(db, season)
+    games = _lock_season_games(db, season.id)
+    _delete_season_rows(db, season, [game.id for game in games])
     db.commit()
 
 
@@ -172,6 +167,8 @@ def start_season(
     current_player: PlayerRow = Depends(get_current_player),
 ) -> SeasonOut:
     _get_club_or_404(db, club_id)
+    _require_organizer(db, club_id, current_player)
+    _lock_club_balance(db, club_id)
     _require_organizer(db, club_id, current_player)
 
     # A fixed member holds a slot at every game, so the starting roster
@@ -286,8 +283,7 @@ def update_season(
     entry (see _sync_season_fee_ledger), and both are locked once the
     season is settled.
     """
-    season = _lock_season(db, season_id)
-    _require_organizer(db, season.club_id, current_player)
+    season = _lock_season_for_organizer(db, season_id, current_player)
 
     updates = payload.model_dump(exclude_unset=True)
     before = {
@@ -303,6 +299,8 @@ def update_season(
             "Season is already settled — venue cost can't change now",
         )
 
+    games = _lock_season_games(db, season.id) if priced else []
+
     # Capacity cannot drop below the roster size or below any game's
     # expected attendance.
     if "capacity" in updates and updates["capacity"] < season.capacity:
@@ -312,7 +310,6 @@ def update_season(
             .filter(SeasonMemberRow.season_id == season.id)
             .count()
         )
-        games = _lock_season_games(db, season.id)
         busiest = max((_expected_on_court(db, g, season) for g in games), default=0)
         floor = max(roster_size, busiest)
         if new_capacity < floor:
@@ -334,7 +331,7 @@ def update_season(
     # still to come. Done after the fee sync, so each promotion is charged
     # at the new share.
     if raised:
-        for game_id, promoted_id in _offer_freed_slots_to_the_queue(db, season):
+        for game_id, promoted_id in _offer_freed_slots_to_the_queue(db, season, games):
             game = db.get(GameRow, game_id)
             assert game is not None
             _audit_attendance(db, current_player, "promoted", game, season, promoted_id)
@@ -378,8 +375,7 @@ def set_air_conditioned_dates(
     games.set_game_air_conditioning, so the same night is never
     adjusted both ways.
     """
-    season = _lock_season(db, season_id)
-    _require_organizer(db, season.club_id, current_player)
+    season = _lock_season_for_organizer(db, season_id, current_player)
     if season.settled_at is not None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Season is already settled")
 

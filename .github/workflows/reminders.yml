@@ -23,7 +23,17 @@ jobs:
 
       - name: Send join request digests
         # PRODUCTION_DATABASE_URL: the DATABASE_URL secret is the Neon dev branch.
-        run: uv run python -m volleyflow.notify.reminders
+        run: |
+          status=0
+          output=$(uv run python -m volleyflow.notify.reminders 2>/dev/null) || status=$?
+          summary=${output##*$'\n'}
+          summary_pattern='^attempted=[0-9]+ sent=[0-9]+ failed=[0-9]+( error=[A-Za-z_][A-Za-z0-9_]*)?$'
+          if [[ "$summary" =~ $summary_pattern ]]; then
+            printf '%s\n' "$summary"
+          elif (( status != 0 )); then
+            printf '%s\n' 'Notice command exited before emitting a delivery summary'
+          fi
+          exit "$status"
         env:
           DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
           LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}

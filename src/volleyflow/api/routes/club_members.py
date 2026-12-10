@@ -11,12 +11,16 @@ from fastapi import (
     Query,
     status,
 )
-from sqlalchemy import func, or_
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from volleyflow.api.dependencies import get_db
 from volleyflow.api.routes._audit import _audit
-from volleyflow.api.routes._locks import _lock_club_seasons
+from volleyflow.api.routes._locks import (
+    _lock_club_balance,
+    _lock_club_seasons,
+    _lock_games,
+)
 from volleyflow.api.routes._people import (
     _MY_GUESTS_LIMIT,
     _gender,
@@ -251,6 +255,7 @@ def link_player(
     _require_organizer(db, club_id, current_player)
 
     season_ids = [season.id for season in _lock_club_seasons(db, club_id)]
+    _require_organizer(db, club_id, current_player)
     player_ids = (player_id, payload.line_player_id)
     players = {
         player.id: player
@@ -299,6 +304,19 @@ def link_player(
                 f"That LINE account already has {what} of its own — "
                 "remove the duplicate roster entry instead",
             )
+
+    _lock_games(
+        db,
+        GameRow.season_id.in_(season_ids),
+        GameRow.id.in_(
+            select(DropInRow.game_id).where(
+                or_(
+                    DropInRow.brought_by_player_id == source.id,
+                    (DropInRow.player_id == source.id) & (DropInRow.status == QUEUED),
+                )
+            )
+        ),
+    )
 
     # Two flushes: line_user_id is unique, and in one flush the target's
     # update could run before the source's, briefly giving both rows the
@@ -383,6 +401,7 @@ def merge_players(
     _get_club_or_404(db, club_id)
     _require_organizer(db, club_id, current_player)
     season_ids = [season.id for season in _lock_club_seasons(db, club_id)]
+    _require_organizer(db, club_id, current_player)
     keep = _get_player_or_404(db, player_id)
     duplicate = _get_player_or_404(db, payload.duplicate_id)
     if keep.id == duplicate.id:
@@ -411,6 +430,29 @@ def merge_players(
             status.HTTP_400_BAD_REQUEST,
             "Both are down for the same game — sort that game out first",
         )
+
+    _lock_games(
+        db,
+        GameRow.season_id.in_(season_ids),
+        or_(
+            GameRow.season_id.in_(
+                select(SeasonMemberRow.season_id).where(
+                    SeasonMemberRow.player_id == duplicate.id
+                )
+            ),
+            GameRow.id.in_(
+                select(AbsenceRow.game_id).where(AbsenceRow.player_id == duplicate.id)
+            ),
+            GameRow.id.in_(
+                select(DropInRow.game_id).where(
+                    or_(
+                        DropInRow.player_id == duplicate.id,
+                        DropInRow.brought_by_player_id == duplicate.id,
+                    )
+                )
+            ),
+        ),
+    )
 
     moves: list[tuple[Any, Any, Any]] = [
         (
@@ -468,6 +510,8 @@ def remove_club_member(
     money or signups open, and for the last organizer.
     """
     _get_club_or_404(db, club_id)
+    _require_organizer(db, club_id, current_player)
+    _lock_club_balance(db, club_id)
     _require_organizer(db, club_id, current_player)
 
     membership = db.get(ClubMemberRow, {"club_id": club_id, "player_id": player_id})

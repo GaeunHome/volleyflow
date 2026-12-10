@@ -134,17 +134,39 @@ def _organizer_line_ids(session: Session, club_id: int) -> list[str]:
     return [row[0] for row in rows]
 
 
-def _push_each(line_user_ids: list[str], text: str, what: str) -> int:
+@dataclass
+class _DeliveryCounts:
+    attempted: int = 0
+    sent: int = 0
+
+
+def _push_each(
+    line_user_ids: list[str],
+    text: str,
+    what: str,
+    *,
+    delivery: _DeliveryCounts | None = None,
+    log_traceback: bool = False,
+) -> int:
     """Pushes to each person separately, so one refusal (somebody who has
     not added the Official Account) does not stop the rest.
     """
     told = 0
     for line_user_id in line_user_ids:
+        if delivery is not None:
+            delivery.attempted += 1
         try:
             push_to_user(line_user_id, text)
             told += 1
-        except Exception:
-            logger.exception("Couldn't send %s to one recipient", what)
+            if delivery is not None:
+                delivery.sent += 1
+        except Exception as exc:
+            if log_traceback:
+                logger.exception("Couldn't send %s to one recipient", what)
+            else:
+                logger.warning(
+                    "Couldn't send %s to one recipient (%s)", what, type(exc).__name__
+                )
     return told
 
 
@@ -166,7 +188,9 @@ def roster_status_text(session: Session, game: GameRow, season: SeasonRow) -> st
     )
 
 
-def send_roster_status(session: Session, game: GameRow) -> int:
+def send_roster_status(
+    session: Session, game: GameRow, *, delivery: _DeliveryCounts | None = None
+) -> int:
     """Sends the roster status to the club's organizers only; members see
     the roster in the app. Returns how many organizers it reached.
     """
@@ -182,7 +206,10 @@ def send_roster_status(session: Session, game: GameRow) -> int:
         )
         return 0
     return _push_each(
-        recipients, roster_status_text(session, game, season), "a roster status"
+        recipients,
+        roster_status_text(session, game, season),
+        "a roster status",
+        delivery=delivery,
     )
 
 
@@ -195,7 +222,9 @@ def _taiwan_now() -> datetime:
     )
 
 
-def send_deadline_notices(session: Session, now: datetime) -> int:
+def send_deadline_notices(
+    session: Session, now: datetime, *, delivery: _DeliveryCounts | None = None
+) -> int:
     """Sends everything due at a deadline that has passed, for every game
     today or later. Run every ten minutes; returns how many games it
     sent for.
@@ -227,14 +256,16 @@ def send_deadline_notices(session: Session, now: datetime) -> int:
     session.commit()
 
     for game in due:
-        send_roster_status(session, game)
+        send_roster_status(session, game, delivery=delivery)
     # Then everybody who has come off a queue since, including at the games
     # just claimed.
-    send_promotion_notices(session, now)
+    send_promotion_notices(session, now, delivery=delivery)
     return len(due)
 
 
-def send_promotion_notices(session: Session, now: datetime) -> int:
+def send_promotion_notices(
+    session: Session, now: datetime, *, delivery: _DeliveryCounts | None = None
+) -> int:
     """Tells everybody who came off the queue onto court, in a game whose
     deadline notices have gone out, and has not been told yet. Returns
     how many messages went out.
@@ -262,14 +293,16 @@ def send_promotion_notices(session: Session, now: datetime) -> int:
     for drop_in in owed:
         drop_in.promotion_notice_sent_at = now
     session.commit()
-    return tell_promoted(session, promoted)
+    return tell_promoted(session, promoted, delivery=delivery)
 
 
 _JOIN_NAMES_SHOWN = 8
 """How many waiting names the digest lists before counting the rest."""
 
 
-def send_join_request_digests(session: Session) -> int:
+def send_join_request_digests(
+    session: Session, *, delivery: _DeliveryCounts | None = None
+) -> int:
     """One message per club with people waiting to be let in, never one
     per person. Returns how many clubs had somebody waiting.
     """
@@ -297,7 +330,12 @@ def send_join_request_digests(session: Session) -> int:
             [*body, "", "請至「管理 › 名單」", "核准或拒絕。"],
             ("VolleyFlow", APP_URL),
         )
-        _push_each(_organizer_line_ids(session, club_id), text, "a join digest")
+        _push_each(
+            _organizer_line_ids(session, club_id),
+            text,
+            "a join digest",
+            delivery=delivery,
+        )
     return len(names)
 
 
@@ -320,7 +358,12 @@ def _club_name(session: Session, club_id: int) -> str:
     return club.name if club is not None else ""
 
 
-def tell_promoted(session: Session, promoted: list[tuple[int, int]]) -> int:
+def tell_promoted(
+    session: Session,
+    promoted: list[tuple[int, int]],
+    *,
+    delivery: _DeliveryCounts | None = None,
+) -> int:
     """Sends the 遞補通知 to each person and whoever signed them up, naming
     which night is theirs. Returns how many messages went out.
 
@@ -363,7 +406,12 @@ def tell_promoted(session: Session, promoted: list[tuple[int, int]]) -> int:
             for p in (player, bringer)
             if p is not None and p.line_user_id is not None
         ]
-        told += _push_each(list(dict.fromkeys(recipients)), text, "a promotion notice")
+        told += _push_each(
+            list(dict.fromkeys(recipients)),
+            text,
+            "a promotion notice",
+            delivery=delivery,
+        )
     return told
 
 
@@ -399,7 +447,12 @@ def notify_game_cancelled(session: Session, game: GameRow) -> int:
         ],
         ("場次與報名", APP_URL),
     )
-    return _push_each(list(dict.fromkeys(reachable.values())), text, "a cancellation")
+    return _push_each(
+        list(dict.fromkeys(reachable.values())),
+        text,
+        "a cancellation",
+        log_traceback=True,
+    )
 
 
 @dataclass(frozen=True)
@@ -431,8 +484,8 @@ def notify_fee_due(session: Session, season: SeasonRow, dues: list[FeeDue]) -> s
         try:
             push_to_user(line_user_id, fee_notice_text(session, season, due))
             told.add(due.player_id)
-        except Exception:
-            logger.exception("Couldn't send player %s their fee notice", due.player_id)
+        except Exception as exc:
+            logger.warning("Couldn't send a fee notice (%s)", type(exc).__name__)
     return told
 
 
@@ -490,15 +543,22 @@ def _earlier_lines(due: FeeDue) -> list[str]:
     return lines
 
 
+def _run_job(job: str) -> int:
+    delivery = _DeliveryCounts()
+    error = ""
+    try:
+        with get_session() as db_session:
+            if job == "deadline":
+                send_deadline_notices(db_session, _taiwan_now(), delivery=delivery)
+            else:
+                send_join_request_digests(db_session, delivery=delivery)
+    except Exception as exc:
+        error = f" error={type(exc).__name__}"
+    failed = delivery.attempted - delivery.sent
+    print(f"attempted={delivery.attempted} sent={delivery.sent} failed={failed}{error}")
+    return int(bool(error) or (failed > 0 and delivery.sent == 0))
+
+
 if __name__ == "__main__":
-    # Two jobs: `deadline` every ten minutes (deadline-notices.yml), the
-    # join digest once a day (reminders.yml).
-    logging.basicConfig(level=logging.INFO)
-    job = sys.argv[1] if len(sys.argv) > 1 else "daily"
-    with get_session() as db_session:
-        if job == "deadline":
-            games = send_deadline_notices(db_session, _taiwan_now())
-            print(f"Sent deadline notices for {games} game(s)")
-        else:
-            waiting_clubs = send_join_request_digests(db_session)
-            print(f"{waiting_clubs} club(s) have people waiting to join")
+    logging.disable(logging.CRITICAL)
+    sys.exit(_run_job(sys.argv[1] if len(sys.argv) > 1 else "daily"))

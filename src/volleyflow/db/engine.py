@@ -40,7 +40,7 @@ def get_engine() -> Engine:
     connection, and without the ping the first request after a quiet
     spell failed.
     """
-    return create_engine(database_url(), pool_pre_ping=True)
+    return create_engine(database_url(), pool_pre_ping=True, hide_parameters=True)
 
 
 def get_session() -> Session:

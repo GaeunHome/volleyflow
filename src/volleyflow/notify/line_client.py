@@ -1,11 +1,16 @@
 """Thin wrapper around the LINE Messaging API push endpoint."""
 
+import logging
 import os
 
 import httpx
 
 _PUSH_URL = "https://api.line.me/v2/bot/message/push"
 _PROFILE_URL = "https://api.line.me/v2/bot/profile/{user_id}"
+
+# Transport diagnostics can include the profile URL and its LINE user ID.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 
 def is_reachable(user_id: str) -> bool | None:

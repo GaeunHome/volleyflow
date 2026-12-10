@@ -22,10 +22,12 @@ from typing import Any
 import pytest
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
 
 from tests.api.factories import auth_headers, create_club, identify, start_season
 from volleyflow.api.invites import invite_token
 from volleyflow.api.main import app
+from volleyflow.db.models import AuditEventRow, LedgerEntryRow
 
 # Words that exist only inside club A. None may appear in anything an
 # outsider is sent back.
@@ -319,6 +321,55 @@ def test_somebody_waiting_to_be_let_in_can_neither_read_nor_change_it(
 
     assert not problems, "let through:\n  " + "\n  ".join(problems)
     assert _snapshot(client, a) == before
+
+
+def test_batch_with_a_foreign_player_rolls_back_the_local_signup(
+    client: TestClient, db_session: Session
+) -> None:
+    foreign = _club_a(client)
+    home = start_season(
+        client, member_names=["Fenvik"], game_dates=[FUTURE], capacity=3
+    )
+    game = home["games"][0]["id"]
+    roster_url = f"/seasons/{home['id']}"
+    before = client.get(roster_url).json()
+    foreign_before = _snapshot(client, foreign)
+    ledger_before = db_session.query(LedgerEntryRow).count()
+    audit_before = db_session.query(AuditEventRow).count()
+
+    response = client.post(
+        f"/games/{game}/drop-ins",
+        json={
+            "people": [
+                {"player_name": "Nimvo", "gender": "female"},
+                {"player_name": "Veylo", "player_id": foreign["member"]},
+            ]
+        },
+    )
+
+    assert response.status_code == 400
+    assert not any(word in response.text for word in SECRETS)
+    assert client.get(roster_url).json() == before
+    assert _snapshot(client, foreign) == foreign_before
+    assert db_session.query(LedgerEntryRow).count() == ledger_before
+    assert db_session.query(AuditEventRow).count() == audit_before
+
+
+def test_promotion_with_a_foreign_replacement_leaves_both_clubs_unchanged(
+    client: TestClient,
+) -> None:
+    foreign = _club_a(client)
+    home = _club_a(client)
+    before = (_snapshot(client, home), _snapshot(client, foreign))
+
+    response = client.post(
+        f"/waitlist/{home['entry']}/promote",
+        json={"replacing_drop_in_id": foreign["drop_in"]},
+    )
+
+    assert response.status_code == 404
+    assert not any(word in response.text for word in SECRETS)
+    assert (_snapshot(client, home), _snapshot(client, foreign)) == before
 
 
 # Routes that name no club's data, each with what guards it instead. A new

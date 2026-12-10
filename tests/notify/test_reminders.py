@@ -10,12 +10,23 @@ push_to_user is monkeypatched so nothing here ever hits the real LINE
 API — see the sent_messages fixture.
 """
 
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from datetime import date, datetime, time
 from decimal import Decimal
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from tests.api.conftest import client as _client
+from tests.api.factories import (
+    auth_headers,
+    create_club,
+    identify,
+    join_club,
+    start_season,
+)
 from volleyflow.db.models import (
     AbsenceRow,
     ClubMemberRow,
@@ -32,6 +43,7 @@ from volleyflow.notify import reminders
 from volleyflow.schedule import GameStatus
 
 SentMessages = list[tuple[str, str]]
+client = _client
 
 
 # The sent_messages fixture lives in tests/conftest.py so it covers the
@@ -651,6 +663,37 @@ def test_a_promotion_before_the_deadline_waits_for_it(
     assert sent_messages == []
 
 
+def test_cancelled_game_notice_failure_keeps_the_restricted_traceback(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    club = create_club(client)
+    member = identify(client, "Alice")
+    joined = join_club(client, club["id"], auth_headers(member["token"]))
+    assert joined.status_code == 200
+    season = start_season(
+        client, club_id=club["id"], member_names=["Alice"], game_dates=["2099-08-18"]
+    )
+
+    def unavailable_recipient(_recipient: str, _message: str) -> None:
+        raise RuntimeError("synthetic cancellation delivery failure")
+
+    monkeypatch.setattr(reminders, "push_to_user", unavailable_recipient)
+    game_id = season["games"][0]["id"]
+
+    result = client.post(f"/games/{game_id}/cancel", json={"refunded": False})
+
+    assert result.status_code == 200, result.text
+    assert result.json()["status"] == GameStatus.CANCELLED_UNREFUNDED.value
+    [record] = [
+        record for record in caplog.records if record.name == reminders.logger.name
+    ]
+    assert record.exc_info is not None
+    assert "Traceback (most recent call last)" in caplog.text
+    assert "RuntimeError: synthetic cancellation delivery failure" in caplog.text
+
+
 def test_a_cancelled_game_tells_everyone_expected_and_their_bringers(
     db_session: Session, sent_messages: SentMessages
 ) -> None:
@@ -809,3 +852,141 @@ def test_no_line_in_any_notice_is_long_enough_to_wrap_on_a_small_phone(
         if not line.startswith("https://") and _width(line) > 11
     ]
     assert too_long == []
+
+
+@pytest.mark.parametrize("job", ["deadline", "daily"])
+@pytest.mark.parametrize(
+    ("recipients", "expected"),
+    [
+        ([], (0, 0, 0)),
+        (["Ublocked"], (1, 0, 1)),
+        (["Ublocked", "Ureachable"], (2, 1, 1)),
+        (["Ureachable"], (1, 1, 0)),
+    ],
+)
+def test_notice_delivery_counts_determine_exit_status(
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+    job: str,
+    recipients: list[str],
+    expected: tuple[int, int, int],
+) -> None:
+    now = _at(date(2026, 8, 24), 21, 0)
+    for recipient in recipients:
+        season = _season(db_session, club_name=recipient, organizer_line_id=recipient)
+        if job == "deadline":
+            _evening_game(db_session, season)
+        else:
+            _waiting_to_join(db_session, season, f"Waiting for {recipient}")
+
+    def push(recipient: str, _message: str) -> None:
+        if recipient == "Ublocked":
+            raise RuntimeError("Fictional private recipient Ublocked")
+
+    monkeypatch.setattr(reminders, "push_to_user", push)
+    monkeypatch.setattr(reminders, "get_session", lambda: nullcontext(db_session))
+    monkeypatch.setattr(reminders, "_taiwan_now", lambda: now)
+
+    status = reminders._run_job(job)
+
+    attempted, sent, failed = expected
+    assert status == int(attempted > 0 and sent == 0)
+    assert (
+        capsys.readouterr().out
+        == f"attempted={attempted} sent={sent} failed={failed}\n"
+    )
+    if failed:
+        assert "RuntimeError" in caplog.text
+        assert "Ublocked" not in caplog.text
+        assert all(record.exc_info is None for record in caplog.records)
+
+
+@pytest.mark.parametrize("job", ["deadline", "daily"])
+def test_notice_job_setup_failure_exits_nonzero_with_safe_summary(
+    job: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def broken_store() -> Session:
+        raise RuntimeError(
+            "Fictional database unavailable for Veylo Ufictional-line-id"
+        )
+
+    monkeypatch.setattr(reminders, "get_session", broken_store)
+
+    status = reminders._run_job(job)
+
+    captured = capsys.readouterr()
+    assert status == 1
+    assert captured.out == "attempted=0 sent=0 failed=0 error=RuntimeError\n"
+    assert captured.err == ""
+
+
+def test_notice_job_interrupted_after_delivery_exits_nonzero_with_partial_counts(
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    sent_messages: list[tuple[str, str]],
+) -> None:
+    season = _season(db_session, organizer_line_id="Ureachable")
+    _waiting_to_join(db_session, season, "Waiting player")
+
+    @contextmanager
+    def interrupted_session() -> Iterator[Session]:
+        yield db_session
+        raise OSError("Fictional database disconnect for Ureachable")
+
+    monkeypatch.setattr(reminders, "get_session", interrupted_session)
+
+    status = reminders._run_job("daily")
+
+    captured = capsys.readouterr()
+    assert len(sent_messages) == 1
+    assert status == 1
+    assert captured.out == "attempted=1 sent=1 failed=0 error=OSError\n"
+    assert captured.err == ""
+
+
+def test_failed_deadline_and_promotion_deliveries_stay_claimed(
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    now = _at(date(2026, 8, 24), 21, 0)
+    game = _evening_game(db_session, _season(db_session))
+    player = PlayerRow(name="Promoted player", line_user_id="Upromoted")
+    db_session.add(player)
+    db_session.flush()
+    signup = DropInRow(
+        player_id=player.id,
+        game_id=game.id,
+        signed_up_at=now,
+        queued_at=now,
+    )
+    db_session.add(signup)
+    db_session.commit()
+    attempted = []
+
+    def reject(recipient: str, _message: str) -> None:
+        if recipient == "Uorganizer":
+            assert game.roster_notice_sent_at == now
+        else:
+            assert signup.promotion_notice_sent_at == now
+        attempted.append(recipient)
+        raise RuntimeError("Fictional delivery failure")
+
+    monkeypatch.setattr(reminders, "push_to_user", reject)
+    monkeypatch.setattr(reminders, "get_session", lambda: nullcontext(db_session))
+    monkeypatch.setattr(reminders, "_taiwan_now", lambda: now)
+
+    first = reminders._run_job("deadline")
+    second = reminders._run_job("deadline")
+
+    assert (first, second) == (1, 0)
+    assert attempted == ["Uorganizer", "Upromoted"]
+    assert capsys.readouterr().out.splitlines() == [
+        "attempted=2 sent=0 failed=2",
+        "attempted=0 sent=0 failed=0",
+    ]

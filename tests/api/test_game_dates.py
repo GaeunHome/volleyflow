@@ -11,20 +11,35 @@ night, and it is covered by the tests at the bottom of this file. See
 docs/billing-rules.md, "A different venue for one night".
 """
 
-from datetime import date, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from decimal import Decimal
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
 from tests.api.factories import auth_headers, identify, join_club, start_season
+from volleyflow.api.routes import _people
 from volleyflow.api.routes._people import _today_in_taiwan
 
 
+@pytest.fixture(autouse=True)
+def _clock_after_taipei_midnight(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FixedDateTime(datetime):
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> datetime:
+            instant = datetime(2030, 12, 1, 23, 59, tzinfo=UTC)
+            return (
+                instant.astimezone(tz)
+                if tz is not None
+                else instant.replace(tzinfo=None)
+            )
+
+    monkeypatch.setattr(_people, "datetime", FixedDateTime)
+
+
 def _in(days: int) -> str:
-    """A date far enough ahead that the server's Taiwan "today" and the
-    test runner's clock cannot disagree about it."""
-    return (date.today() + timedelta(days=days)).isoformat()
+    return (_today_in_taiwan() + timedelta(days=days)).isoformat()
 
 
 def _season(client: TestClient) -> dict[str, Any]:

@@ -12,13 +12,17 @@ free tier's 200 a month.
 """
 
 import logging
+from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.testclient import TestClient
+from starlette.requests import Request
+from uvicorn.logging import AccessFormatter
 
 from volleyflow.api import error_reporting, main
+from volleyflow.api.dependencies import get_db
 from volleyflow.api.error_reporting import (
     ErrorReportingMiddleware,
     report_unhandled_error,
@@ -52,7 +56,10 @@ def test_middleware_order_in_the_real_app_matches_the_toy_app() -> None:
     )
 
 
-def test_an_unhandled_exception_still_gets_a_cors_header() -> None:
+def test_an_unhandled_exception_still_gets_a_cors_header(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("VOLLEYFLOW_DEV_LOGIN", raising=False)
     # The trap this guards against: an exception handler registered for
     # the bare Exception class attaches to Starlette's ServerErrorMiddleware,
     # which sits outside CORS — so the response it builds never gets
@@ -134,3 +141,70 @@ def test_an_exception_with_no_traceback_still_gets_logged(
 
     assert "unknown location" in caplog.text
     assert "ValueError" in caplog.text
+
+
+def test_error_event_store_failure_keeps_the_restricted_traceback(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def unavailable():
+        raise RuntimeError("fictional error-store failure detail")
+
+    monkeypatch.setitem(main.app.dependency_overrides, get_db, unavailable)
+    request = Request({"type": "http", "app": main.app, "method": "GET"})
+
+    error_reporting.store_error_event(
+        request, ValueError("original failure"), "error-fictional"
+    )
+
+    [record] = [r for r in caplog.records if r.name == "volleyflow.errors"]
+    assert record.getMessage() == "Could not store error-fictional (RuntimeError)"
+    assert record.exc_info is not None
+    assert record.exc_info[0] is RuntimeError
+    assert "fictional error-store failure detail" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("target", "expected"),
+    [
+        ("/invites/fictional-invite-token", "/invites/[redacted]"),
+        ("/reports/fictional-image-token/image", "/reports/[redacted]/image"),
+        (
+            (
+                "/clubs?invite=fictional-invite-token&as=Veylo"
+                "&liff.state=%3Finvite%3Dfictional-nested-token"
+            ),
+            "/clubs?[redacted]",
+        ),
+        ("/reports/read", "/reports/read"),
+    ],
+)
+def test_access_log_preserves_request_details_with_tokens_redacted(
+    target: str, expected: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    access_logger = logging.getLogger("uvicorn.access")
+    formatter = AccessFormatter('%(request_line)s" %(status_code)s', use_colors=False)
+
+    with TestClient(main.app), caplog.at_level(logging.INFO, logger=access_logger.name):
+        access_logger.info(
+            '%s - "%s %s HTTP/%s" %d', "127.0.0.1:9000", "GET", target, "1.1", 404
+        )
+
+    [record] = caplog.records
+    formatted = formatter.format(record)
+    assert formatted == f'GET {expected} HTTP/1.1" 404 Not Found'
+    assert "fictional" not in record.getMessage()
+    assert "Veylo" not in record.getMessage()
+
+
+@pytest.mark.parametrize(
+    "launcher", ["Dockerfile", "compose.yaml", "scripts/dev-api.ps1"]
+)
+def test_standard_api_launchers_keep_uvicorn_access_logging_enabled(
+    launcher: str,
+) -> None:
+    source = Path(__file__).resolve().parents[2] / launcher
+
+    text = source.read_text(encoding="utf-8")
+
+    assert "uvicorn volleyflow.api.main:app" in text
+    assert "--no-access-log" not in text

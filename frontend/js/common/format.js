@@ -50,6 +50,29 @@ function dateKey(d) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
+function shiftDate(iso, days) {
+  const date = new Date(iso);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+function monthDay(iso) {
+  const [, month, day] = iso.split("-");
+  return `${Number(month)}/${Number(day)}`;
+}
+
+const taipeiDate = new Intl.DateTimeFormat("en-US", {
+  timeZone: "Asia/Taipei",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+function taipeiDateKey(now = new Date()) {
+  const parts = Object.fromEntries(taipeiDate.formatToParts(now).map((p) => [p.type, p.value]));
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
 /** A stored timestamp as read in Taipei: 9/16 20:15. Times are stored as
  * naive UTC, so they are marked as UTC before converting.
  */
@@ -67,10 +90,11 @@ function stampTime(iso) {
 
 /** Weekday label + a relative 今天/明天/已結束 hint for one game date. */
 function describeDate(dateStr) {
-  const date = new Date(`${dateStr}T00:00:00`);
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const diffDays = Math.round((date - today) / 86400000);
+  const date = new Date(dateStr);
+  const diffDays = (date.getTime() - Date.parse(taipeiDateKey())) / 86400000;
+  const month = date.getUTCMonth() + 1;
+  const day = String(date.getUTCDate());
+  const weekday = `週${WEEKDAYS[date.getUTCDay()]}`;
 
   let relative = "";
   if (diffDays === 0) relative = "今天";
@@ -79,11 +103,11 @@ function describeDate(dateStr) {
   else if (diffDays <= 7) relative = `${diffDays} 天後`;
 
   return {
-    label: `${date.getMonth() + 1}/${date.getDate()}（週${WEEKDAYS[date.getDay()]}）`,
-    year: date.getFullYear(),
-    month: date.getMonth() + 1,
-    day: String(date.getDate()),
-    weekday: `週${WEEKDAYS[date.getDay()]}`,
+    label: `${month}/${day}（${weekday}）`,
+    year: date.getUTCFullYear(),
+    month,
+    day,
+    weekday,
     relative,
     isPast: diffDays < 0,
     isToday: diffDays === 0,

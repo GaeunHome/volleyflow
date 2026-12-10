@@ -9,15 +9,35 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { load } = require("./harness.js");
 
-const { defaultSeasonId } = load();
+const { defaultSeasonId, taipeiDateKey } = load();
+
+test("the Taipei day boundary changes the active season and game labels", (t) => {
+  const priorZone = process.env.TZ;
+  process.env.TZ = "America/Los_Angeles";
+  t.after(() => {
+    if (priorZone === undefined) delete process.env.TZ;
+    else process.env.TZ = priorZone;
+  });
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2031-09-29T15:59:00Z") });
+  const { describeDate } = load();
+  const seasons = [
+    { id: 1, first_game_date: "2031-09-20", last_game_date: "2031-09-29" },
+    { id: 2, first_game_date: "2031-09-30", last_game_date: "2031-10-15" },
+  ];
+  assert.equal(defaultSeasonId(seasons), 1);
+
+  t.mock.timers.setTime(Date.parse("2031-09-29T16:00:00Z"));
+
+  assert.equal(defaultSeasonId(seasons), 2);
+  assert.equal(describeDate("2031-09-29").isPast, true);
+  assert.equal(describeDate("2031-09-30").isToday, true);
+});
 
 /** `days` from today, as the API writes a date. Relative on purpose: a
  * written-down date would quietly become a past one and change which
  * branch these tests exercise. */
 function day(days) {
-  const d = new Date();
-  d.setDate(d.getDate() + days);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  return new Date(Date.parse(taipeiDateKey()) + days * 86400000).toISOString().slice(0, 10);
 }
 
 const season = (id, from, to) => ({

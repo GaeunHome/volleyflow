@@ -53,6 +53,33 @@ function season(overrides = {}) {
  * first lookup, so a test sets one up through the same door. */
 const el = (id) => globalThis.document.getElementById(id);
 
+test("the season wizard defaults to the Taipei date before UTC midnight", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2031-09-29T23:59:00Z") });
+  const api = load("organizer-settings.html");
+  document.querySelector = () => ({ scrollTo() {} });
+
+  api.showWizardStep(2);
+
+  assert.equal(el("g-start").value, "2031-09-30");
+});
+
+test("test_settings_game_dates_keep_the_taipei_day_and_weekday", (t) => {
+  const deviceZone = process.env.TZ;
+  process.env.TZ = "Pacific/Apia";
+  t.after(() => {
+    if (deviceZone === undefined) delete process.env.TZ;
+    else process.env.TZ = deviceZone;
+  });
+  const { dayGridHtml, gameRowHtml } = load("organizer-settings.html");
+  const date = "2011-12-30";
+
+  const grid = dayGridHtml([{ iso: date }]);
+  const row = gameRowHtml(game(1, date), false);
+
+  assert.match(grid, /aria-label="12\/30"><b>30<\/b>/);
+  assert.match(row, /12\/30<span>週五<\/span>/);
+});
+
 /** The page with this season loaded the way the page loads it. */
 async function loaded(s) {
   const api = load("organizer-settings.html");
@@ -62,6 +89,23 @@ async function loaded(s) {
   await api.loadSettings(s.id);
   return api;
 }
+
+test("test_settings_settlement_hint_opens_on_the_device_skipped_date", async (t) => {
+  const deviceZone = process.env.TZ;
+  process.env.TZ = "Pacific/Apia";
+  t.after(() => {
+    if (deviceZone === undefined) delete process.env.TZ;
+    else process.env.TZ = deviceZone;
+  });
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2011-12-29T15:59:00Z") });
+  const scheduled = season({ games: [game(1, "2012-01-20")] });
+  const api = await loaded(scheduled);
+
+  assert.equal(el("settle-sub").textContent, "12/30 開放");
+  t.mock.timers.setTime(Date.parse("2011-12-29T16:00:00Z"));
+  api.renderSeasonTab(scheduled);
+  assert.equal(el("settle-sub").textContent, "已開放");
+});
 
 test("creating a season remembers it and opens the season fees tab", async () => {
   const api = load("organizer-settings.html");

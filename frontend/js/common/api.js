@@ -136,8 +136,8 @@ function authHeader() {
     if (typeof liff !== "undefined" && liff.isLoggedIn()) {
       return { Authorization: `Bearer ${liff.getIDToken()}` };
     }
-  } catch (e) {
-    console.warn("No LIFF identity available:", e);
+  } catch {
+    console.warn("No LIFF identity available");
   }
   return {};
 }
@@ -165,8 +165,8 @@ async function initLiffIdentity(apiBase, liffId) {
       });
       _verifiedIdentity = { scope: `dev:${devName}`, authorization: `Bearer ${token}` };
       return player;
-    } catch (e) {
-      console.warn("dev login failed:", e);
+    } catch {
+      console.warn("Development login failed");
       return false;
     }
   }
@@ -196,9 +196,9 @@ async function initLiffIdentity(apiBase, liffId) {
       // Identify when session storage is unavailable or the entry is invalid.
     }
     profile = await liff.getProfile();
-  } catch (e) {
+  } catch {
     // LINE's side failed: retrying cannot help.
-    console.warn("LIFF unavailable:", e);
+    console.warn("LIFF unavailable");
     return null;
   }
 
@@ -227,10 +227,10 @@ async function initLiffIdentity(apiBase, liffId) {
     } catch (e) {
       // A rejected token is an answer, not a cold start.
       if (e.status === 401 || e.status === 403) {
-        console.warn("Identity rejected:", e);
+        console.warn("Identity rejected");
         return null;
       }
-      console.warn(`identify attempt ${attempt + 1} failed:`, e);
+      console.warn(`Identity lookup failed (attempt ${attempt + 1})`);
       if (attempt < 2) await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
     }
   }
@@ -447,7 +447,7 @@ async function getJsonSWR(url, onData, options = { headers: authHeader() }, { fr
   } catch (e) {
     requireCurrentAccess(options);
     if (hadCache) {
-      console.warn("Revalidation failed, keeping cached copy:", url, e);
+      console.warn("Revalidation failed, keeping cached copy");
       return cached;
     }
     throw e;
@@ -477,8 +477,8 @@ async function fetchMyGuests(apiBase, clubId) {
     requireCurrentAccess(options);
     if (res.ok && key !== null) _myGuestCache[key] = guests;
     return guests;
-  } catch (e) {
-    console.warn("Could not load previous guests:", e);
+  } catch {
+    console.warn("Could not load previous guests");
     return [];
   }
 }
@@ -547,8 +547,8 @@ async function fetchClubMembers(apiBase, clubId) {
     requireCurrentAccess(options);
     if (res.ok && key !== null) _clubMemberCache[key] = members;
     return members;
-  } catch (e) {
-    console.warn("Could not load club members:", e);
+  } catch {
+    console.warn("Could not load club members");
     return [];
   }
 }

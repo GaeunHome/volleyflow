@@ -23,7 +23,7 @@ from volleyflow.api.routes._attendance import (
     _retired_absence_game_ids,
 )
 from volleyflow.api.routes._audit import _audit, _audit_attendance
-from volleyflow.api.routes._locks import _lock_season
+from volleyflow.api.routes._locks import _lock_season_for_organizer, _lock_season_games
 from volleyflow.api.routes._money import (
     _sync_member_season_fee_ledger,
 )
@@ -74,11 +74,11 @@ def add_member(
     there room?" and writes based on both, so two overlapping requests
     must not both pass.
     """
-    season = _lock_season(db, season_id)
-    _require_organizer(db, season.club_id, current_player)
+    season = _lock_season_for_organizer(db, season_id, current_player)
     if season.settled_at is not None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Season is already settled")
 
+    games = _lock_season_games(db, season_id)
     player = _get_or_create_player(db, season.club_id, payload.player_name)
     # Never overwrites a player's own setting.
     if payload.gender is not None and player.gender is None:
@@ -110,7 +110,7 @@ def add_member(
     # their leave (_restore_retired_absences), need neither: they add nobody
     # to the court there.
     away_again = _retired_absence_game_ids(db, season, player.id)
-    full_games = _games_with_no_room(db, season, member_count=roster_size)
+    full_games = _games_with_no_room(db, season, games, member_count=roster_size)
     full_game_ids = [game.id for game in full_games]
     signed_up_for = (
         {
@@ -223,8 +223,7 @@ def remove_member(
     # Locked like add_member: removing somebody offers their places to the
     # queue, and two overlapping removals must not promote the same person
     # twice.
-    season = _lock_season(db, season_id)
-    _require_organizer(db, season.club_id, current_player)
+    season = _lock_season_for_organizer(db, season_id, current_player)
     if season.settled_at is not None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Season is already settled")
 
@@ -234,6 +233,7 @@ def remove_member(
     if membership is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not a member of this season")
 
+    games = _lock_season_games(db, season_id)
     db.delete(membership)
     db.flush()
     away_from = _close_absences_of_former_member(db, season, player_id)
@@ -244,7 +244,7 @@ def remove_member(
     # full, and before the fee sync, so the promoted drop-ins' charges are
     # in the ledger it reads. Each promoted person is told their night by
     # the deadline job.
-    for game_id, promoted_id in _offer_freed_slots_to_the_queue(db, season):
+    for game_id, promoted_id in _offer_freed_slots_to_the_queue(db, season, games):
         game = db.get(GameRow, game_id)
         assert game is not None
         _audit_attendance(db, current_player, "promoted", game, season, promoted_id)

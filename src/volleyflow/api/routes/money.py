@@ -19,9 +19,13 @@ from volleyflow.api.conversion import (
     player_from_row,
 )
 from volleyflow.api.dependencies import get_db
-from volleyflow.api.routes._attendance import _get_game_or_404
 from volleyflow.api.routes._audit import _audit
-from volleyflow.api.routes._locks import _lock_season
+from volleyflow.api.routes._locks import (
+    _get_season_or_404,
+    _lock_club_balance,
+    _lock_game,
+    _lock_season,
+)
 from volleyflow.api.routes._money import _counts_up_to, _drop_in_share, _seasons_up_to
 from volleyflow.api.routes._people import (
     _get_club_or_404,
@@ -107,14 +111,12 @@ def record_payment(
     """
     _get_club_or_404(db, club_id)
     _require_organizer(db, club_id, current_player)
-    player = _get_player_or_404(db, player_id)
-    _require_dealings_with_club(db, club_id, player_id)
     season_id = payload.season_id
     night: GameRow | None = None
     if payload.game_id is not None:
         game = db.get(GameRow, payload.game_id)
         night_season = db.get(SeasonRow, game.season_id) if game is not None else None
-        if night_season is None or night_season.club_id != club_id:
+        if game is None or night_season is None or night_season.club_id != club_id:
             raise HTTPException(
                 status.HTTP_404_NOT_FOUND, f"No game with id {payload.game_id}"
             )
@@ -123,14 +125,20 @@ def record_payment(
                 status.HTTP_400_BAD_REQUEST, "Payment season does not match the game"
             )
         season_id = night_season.id
-        night = _get_game_or_404(db, payload.game_id)
+        night = _lock_game(db, game, night_season)
     elif season_id is not None:
         season = db.get(SeasonRow, season_id)
         if season is None or season.club_id != club_id:
             raise HTTPException(
                 status.HTTP_404_NOT_FOUND, f"No season with id {season_id}"
             )
-        _lock_season(db, season_id)
+        _lock_season(db, season)
+    else:
+        _lock_club_balance(db, club_id)
+    _require_organizer(db, club_id, current_player)
+
+    player = _get_player_or_404(db, player_id)
+    _require_dealings_with_club(db, club_id, player_id)
 
     if payload.client_token is not None:
         replay = _payment_replay(db, club_id, player_id, season_id, payload)
@@ -398,8 +406,14 @@ def reverse_payment(
     if entry is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No such ledger entry")
     _require_organizer(db, entry.club_id, current_player)
-    if entry.season_id is not None:
-        _lock_season(db, entry.season_id)
+    if entry.season_id is None:
+        _lock_club_balance(db, entry.club_id)
+    else:
+        _lock_season(db, _get_season_or_404(db, entry.season_id))
+    entry = db.get(LedgerEntryRow, entry_id, populate_existing=True)
+    if entry is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such ledger entry")
+    _require_organizer(db, entry.club_id, current_player)
     if entry.entry_type is not EntryType.PAYMENT or entry.reverses_entry_id is not None:
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST, "Only a payment or refund can be undone"

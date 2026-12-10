@@ -55,6 +55,19 @@ from volleyflow.settlement import (
 )
 
 
+def _seasons_have_payments(db: Session, season_ids: list[int]) -> bool:
+    """Check for receipts after the caller acquires the club and season locks."""
+    return (
+        db.query(LedgerEntryRow.id)
+        .filter(
+            LedgerEntryRow.season_id.in_(season_ids),
+            LedgerEntryRow.entry_type == EntryType.PAYMENT,
+        )
+        .first()
+        is not None
+    )
+
+
 def _seasons_up_to(db: Session, season_row: SeasonRow) -> list[int]:
     """This club's seasons that start no later than `season_row`: the
     ones whose money is due by then.

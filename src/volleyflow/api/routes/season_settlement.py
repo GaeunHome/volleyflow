@@ -1,6 +1,8 @@
 """The end of a season: its settlement, settling and undoing it, and the
 fee notice for the next one."""
 
+from decimal import Decimal
+
 from fastapi import (
     APIRouter,
     Depends,
@@ -13,8 +15,9 @@ from sqlalchemy.orm import Session
 
 from volleyflow.api.dependencies import get_db
 from volleyflow.api.routes._audit import _audit, _season_span
-from volleyflow.api.routes._locks import _lock_season
+from volleyflow.api.routes._locks import _lock_season_for_organizer
 from volleyflow.api.routes._money import (
+    _fee_dues,
     _fee_notice_plan,
     _gather_member_settlements,
     _member_settlement_out,
@@ -84,8 +87,8 @@ def settle_season(
     the same step. Anyone left out keeps their balance for next season
     (保留至下一季), which needs no entry.
     """
-    season_row = _lock_season(db, season_id)
-    _require_organizer(db, season_row.club_id, current_player)
+    # The season lock also holds the club balance through the cash and refund writes.
+    season_row = _lock_season_for_organizer(db, season_id, current_player)
     if season_row.settled_at is not None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Season already settled")
     not_yet = _why_not_settleable(db, season_id, _today_in_taiwan())
@@ -94,13 +97,33 @@ def settle_season(
 
     _, settlements = _gather_member_settlements(db, season_id)
     cash = payload.cash if payload is not None else []
-    members = {ms.player.id for ms in settlements}
+    refunds = {ms.player.id: ms.refund for ms in settlements}
+    selected: set[int] = set()
     for entry in cash:
         # Only members of this season can be settled in cash here.
-        if entry.player_id not in members:
+        if entry.player_id not in refunds:
             raise HTTPException(
                 status.HTTP_400_BAD_REQUEST,
                 f"Player {entry.player_id} is not a member of this season",
+            )
+        if entry.player_id in selected:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST, "Duplicate player in settlement cash"
+            )
+        selected.add(entry.player_id)
+
+    dues = {
+        player_id: through
+        for player_id, (_, _, through) in _fee_dues(
+            db, season_row, sorted(selected)
+        ).items()
+    }
+    for entry in cash:
+        due = dues.get(entry.player_id, Decimal("0")) + refunds[entry.player_id]
+        if entry.amount != -due:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                "Settlement balance changed; reload and try again",
             )
 
     now = _now()
@@ -169,8 +192,7 @@ def unsettle_season(
     back; those members are named in the response so the organizer
     knows.
     """
-    season = _lock_season(db, season_id)
-    _require_organizer(db, season.club_id, current_player)
+    season = _lock_season_for_organizer(db, season_id, current_player)
     if season.settled_at is None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Season is not settled")
 
@@ -301,8 +323,7 @@ def send_fee_notice(
     second tap finds nobody left; anyone LINE refuses is unmarked
     afterwards so they can be sent it later.
     """
-    season_row = _lock_season(db, season_id)
-    _require_organizer(db, season_row.club_id, current_player)
+    season_row = _lock_season_for_organizer(db, season_id, current_player)
 
     last_game = (
         db.query(func.max(GameRow.date)).filter(GameRow.season_id == season_id).scalar()

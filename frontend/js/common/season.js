@@ -10,6 +10,10 @@ function isGameFull(season, game) {
   return expectedAttendance(season, game) >= season.capacity;
 }
 
+function isGameCancelled(game) {
+  return game.status === "cancelled_unrefunded" || game.status === "cancelled_refunded";
+}
+
 /** This game's time and venue: its own when it has them (a night at
  * another court), otherwise the season's. Display only; billing never
  * reads them.
@@ -81,7 +85,7 @@ function buildTodos(season, requests, balances, lineReachable) {
       action: "收款",
     });
   }
-  const todayGame = season.games.find((g) => g.date === dateKey(new Date()));
+  const todayGame = season.games.find((g) => g.date === taipeiDateKey());
   const unpaidToday = todayGame
     ? todayGame.confirmed_drop_ins.filter((d) => owing.has(d.player_id)).length
     : 0;
@@ -318,37 +322,40 @@ function renderMonthCalendar(container, games, onPick, opts) {
   const gamesByDate = {};
   for (const g of games) gamesByDate[g.date] = g;
 
+  const todayKey = taipeiDateKey();
   const remembered = calendarViews.get(container);
   let viewDate;
   if (remembered && remembered.key === viewKey) {
-    viewDate = new Date(remembered.year, remembered.month, 1);
+    viewDate = new Date(remembered.monthStart);
   } else {
     const anchor =
       games.find((g) => String(g.id) === String(selectedId)) ||
-      games.find((g) => !describeDate(g.date).isPast) ||
+      games.find((g) => g.date >= todayKey) ||
       games[games.length - 1];
-    viewDate = anchor ? new Date(`${anchor.date}T00:00:00`) : new Date();
-    viewDate.setDate(1);
+    const monthKey = (anchor?.date ?? todayKey).slice(0, 7);
+    viewDate = new Date(`${monthKey}-01T00:00:00Z`);
   }
   const remember = () =>
     calendarViews.set(container, {
       key: viewKey,
-      year: viewDate.getFullYear(),
-      month: viewDate.getMonth(),
+      monthStart: viewDate.toISOString(),
     });
   remember();
 
   function draw() {
-    const year = viewDate.getFullYear();
-    const month = viewDate.getMonth();
-    const firstWeekday = new Date(year, month, 1).getDay();
-    const daysInMonth = new Date(year, month + 1, 0).getDate();
-    const todayKey = dateKey(new Date());
+    const year = viewDate.getUTCFullYear();
+    const month = viewDate.getUTCMonth();
+    const monthKey = viewDate.toISOString().slice(0, 7);
+    const firstWeekday = viewDate.getUTCDay();
+    const lastDay = new Date(viewDate);
+    lastDay.setUTCMonth(month + 1, 0);
+    const daysInMonth = lastDay.getUTCDate();
+    const todayKey = taipeiDateKey();
 
     let cells = "";
     for (let i = 0; i < firstWeekday; i++) cells += `<div class="mcal-cell empty"></div>`;
     for (let d = 1; d <= daysInMonth; d++) {
-      const key = dateKey(new Date(year, month, d));
+      const key = `${monthKey}-${String(d).padStart(2, "0")}`;
       const game = gamesByDate[key];
       const cls = ["mcal-cell"];
       if (key === todayKey) cls.push("today");
@@ -393,7 +400,7 @@ function renderMonthCalendar(container, games, onPick, opts) {
   container.onclick = (e) => {
     const navBtn = e.target.closest(".mcal-nav");
     if (navBtn) {
-      viewDate.setMonth(viewDate.getMonth() + Number(navBtn.dataset.dir));
+      viewDate.setUTCMonth(viewDate.getUTCMonth() + Number(navBtn.dataset.dir));
       remember();
       draw();
       return;
