@@ -1110,11 +1110,33 @@ function renderSignup() {
   document.getElementById("su-bar-add").style.width = pct(confirmed);
   document.getElementById("su-bar-over").style.width = pct(waiting);
 
-  document.getElementById("su-who").innerHTML = suPeople.length
-    ? suPeople
-        .map((p, i) => {
-          const wait = playing + i >= currentSeason.capacity;
-          return `
+  document.getElementById("su-who").innerHTML = signupRowsHtml(
+    suPeople,
+    playing,
+    currentSeason.capacity
+  );
+
+  // The same layout in every state: 合計, a figure, and a breakdown. The
+  // queue is shown on the capacity line and on each queued row, so this
+  // slot is always money.
+  document.getElementById("su-total-label").textContent = "合計";
+  const total = signupTotal(confirmed, waiting, share);
+  document.getElementById("su-amt").textContent = total.amount;
+  document.getElementById("su-breakdown").textContent = total.breakdown;
+  const go = document.getElementById("su-go");
+  go.textContent = confirmed === 0 ? "加入候補" : "確認報名";
+  go.disabled = suPeople.length === 0;
+}
+
+/** One row per person being signed up, in list order. Whoever falls past
+ * the game's capacity is marked 候補, as the server will queue them.
+ */
+function signupRowsHtml(people, playing, capacity) {
+  if (!people.length) return '<div class="empty" style="padding:14px 0">尚未加入任何人</div>';
+  return people
+    .map((p, i) => {
+      const wait = playing + i >= capacity;
+      return `
             <div class="su-row${wait ? " wait" : ""}">
               <span class="n">${i + 1}</span>
               <span class="su-name">${escapeHtml(p.name)}${p.self ? "（你）" : ""}</span>
@@ -1122,34 +1144,26 @@ function renderSignup() {
               ${wait ? '<span class="su-wait-tag">候補</span>' : ""}
               ${p.self ? "" : `<button type="button" class="su-drop" data-drop="${i}" aria-label="移除">✕</button>`}
             </div>`;
-        })
-        .join("")
-    : '<div class="empty" style="padding:14px 0">尚未加入任何人</div>';
+    })
+    .join("");
+}
 
-  const amount = document.getElementById("su-amt");
-  const label = document.getElementById("su-total-label");
-  const breakdown = document.getElementById("su-breakdown");
-  // The same layout in every state: 合計, a figure, and a breakdown. The
-  // queue is shown on the capacity line and on each queued row, so this
-  // slot is always money.
-  label.textContent = "合計";
-  if (suPeople.length === 0) {
+/** The sheet's 合計 figure and the line that explains it. */
+function signupTotal(confirmed, waiting, share) {
+  if (confirmed + waiting === 0) {
     // Nobody chosen yet: "$0" would read as free.
-    amount.textContent = "—";
-    breakdown.textContent = "先新增報名對象";
-  } else if (confirmed === 0 && waiting > 0) {
-    // Everybody is queued, so nothing is owed now.
-    amount.textContent = "—";
-    breakdown.textContent = `候補 ${waiting} 位・遞補上才收，每位 $${share}`;
-  } else {
-    amount.textContent = `$${confirmed * share}`;
-    breakdown.textContent = waiting
-      ? `${confirmed} 位 × $${share}；候補 ${waiting} 位遞補上才收`
-      : `${confirmed} 位 × $${share}`;
+    return { amount: "—", breakdown: "先新增報名對象" };
   }
-  const go = document.getElementById("su-go");
-  go.textContent = confirmed === 0 ? "加入候補" : "確認報名";
-  go.disabled = suPeople.length === 0;
+  if (confirmed === 0) {
+    // Everybody is queued, so nothing is owed now.
+    return { amount: "—", breakdown: `候補 ${waiting} 位・遞補上才收，每位 $${share}` };
+  }
+  return {
+    amount: `$${confirmed * share}`,
+    breakdown: waiting
+      ? `${confirmed} 位 × $${share}；候補 ${waiting} 位遞補上才收`
+      : `${confirmed} 位 × $${share}`,
+  };
 }
 
 document.getElementById("su-add").addEventListener("click", addSignupPerson);
@@ -1160,6 +1174,89 @@ document.getElementById("su-who").addEventListener("click", (e) => {
   suPeople.splice(Number(drop.dataset.drop), 1);
   renderSignup();
 });
+
+/** Puts the people being signed up on the game on screen before the server
+ * answers: open places go in list order, as the server gives them, and
+ * whoever is left over queues. Returns who was placed and who queued, or
+ * null when the game is no longer in the season.
+ */
+function guessSignupPlacement(season, gameId, people, me) {
+  const game = season.games.find((g) => g.id === gameId);
+  if (!game) return null;
+  let free = Math.max(0, season.capacity - expectedAttendance(season, game));
+  const confirmedNames = [];
+  const queuedNames = [];
+  for (const p of people) {
+    // Same rule as the server: null when signing yourself up.
+    const broughtBy = p.player_name === me ? null : me;
+    if (free > 0) {
+      game.confirmed_drop_ins.push({
+        id: -1,
+        player_id: p.player_id || -1,
+        player_name: p.player_name,
+        gender: p.gender || null,
+        covering: null,
+        brought_by_name: broughtBy,
+        signed_up_by_me: true,
+      });
+      confirmedNames.push(p.player_name);
+      free -= 1;
+    } else {
+      game.waitlist_entries.push({
+        id: -1,
+        player_name: p.player_name,
+        gender: p.gender || null,
+        brought_by_name: broughtBy,
+        signed_up_by_me: true,
+      });
+      queuedNames.push(p.player_name);
+    }
+  }
+  return { confirmedNames, queuedNames };
+}
+
+/** Gives the guessed rows the ids the server assigned. False when the
+ * server placed people differently from the guess, so the season has to be
+ * re-read.
+ */
+function adoptSignupIds(season, gameId, batch) {
+  const game = season.games.find((g) => g.id === gameId);
+  if (!game) return true;
+  const results = (batch && batch.results) || [];
+  const placedHere = game.confirmed_drop_ins.filter((d) => d.id === -1);
+  const queuedHere = game.waitlist_entries.filter((w) => w.id === -1);
+  const confirmed = results.filter((r) => r.status === "confirmed");
+  const queued = results.filter((r) => r.status === "waitlisted");
+  // A displacement moves somebody this screen cannot name, so re-read.
+  const held =
+    placedHere.length === confirmed.length &&
+    queuedHere.length === queued.length &&
+    !results.some((r) => r.displaced_player_id);
+  if (!held) return false;
+  placedHere.forEach((row, i) => {
+    row.id = confirmed[i].id;
+    row.player_id = confirmed[i].player_id;
+  });
+  queuedHere.forEach((row, i) => {
+    row.id = queued[i].id;
+  });
+  return true;
+}
+
+/** The toast once a signup goes through, from the server's own results. */
+function signupResultMessage(results) {
+  const confirmedCount = results.filter((item) => item.status === "confirmed").length;
+  const queuedCount = results.filter((item) => item.status === "waitlisted").length;
+  if (confirmedCount && queuedCount) {
+    return `報名完成：${confirmedCount} 位出席，${queuedCount} 位候補`;
+  }
+  if (queuedCount) {
+    return queuedCount === 1 ? "已加入候補名單" : `${queuedCount} 位已加入候補名單`;
+  }
+  return confirmedCount === 1
+    ? "報名成功，已加入出席名單"
+    : `報名成功，${confirmedCount} 位已加入出席名單`;
+}
 
 /** Signs up, drawing the result before the network answers. The sheet
  * already showed who gets a slot and who queues, by the same arithmetic
@@ -1182,41 +1279,12 @@ document.getElementById("su-go").addEventListener("click", async () => {
   closeSignup();
 
   let guessHeld = true;
-  let confirmedNames = [];
-  let queuedNames = [];
   let changeToken = null;
   const result = await optimistically(
     (season) => {
-      const game = season.games.find((g) => g.id === gameId);
-      if (!game) return;
-      let free = Math.max(0, season.capacity - expectedAttendance(season, game));
-      confirmedNames = [];
-      queuedNames = [];
-      for (const p of people) {
-        if (free > 0) {
-          game.confirmed_drop_ins.push({
-            id: -1,
-            player_id: p.player_id || -1,
-            player_name: p.player_name,
-            gender: p.gender || null,
-            covering: null,
-            // Same rule as the server: null when signing yourself up.
-            brought_by_name: p.player_name === playerName() ? null : playerName(),
-            signed_up_by_me: true,
-          });
-          confirmedNames.push(p.player_name);
-          free -= 1;
-        } else {
-          game.waitlist_entries.push({
-            id: -1,
-            player_name: p.player_name,
-            gender: p.gender || null,
-            brought_by_name: p.player_name === playerName() ? null : playerName(),
-            signed_up_by_me: true,
-          });
-          queuedNames.push(p.player_name);
-        }
-      }
+      const placed = guessSignupPlacement(season, gameId, people, playerName());
+      if (!placed) return;
+      const { confirmedNames, queuedNames } = placed;
       changeToken = markGameDetailChange(
         document.getElementById("game-detail"),
         queuedNames.length ? "queued" : "attending",
@@ -1226,45 +1294,11 @@ document.getElementById("su-go").addEventListener("click", async () => {
     () => postJson(API_BASE, `/games/${gameId}/drop-ins`, { people }),
     "報名沒有送出：",
     (batch, season) => {
-      const game = season.games.find((g) => g.id === gameId);
-      if (!game) return;
-      const results = (batch && batch.results) || [];
-      const placedHere = game.confirmed_drop_ins.filter((d) => d.id === -1);
-      const queuedHere = game.waitlist_entries.filter((w) => w.id === -1);
-      const confirmed = results.filter((r) => r.status === "confirmed");
-      const queued = results.filter((r) => r.status === "waitlisted");
-      // A displacement moves somebody this screen cannot name, so
-      // re-read.
-      guessHeld =
-        placedHere.length === confirmed.length &&
-        queuedHere.length === queued.length &&
-        !results.some((r) => r.displaced_player_id);
-      if (!guessHeld) return;
-      placedHere.forEach((row, i) => {
-        row.id = confirmed[i].id;
-        row.player_id = confirmed[i].player_id;
-      });
-      queuedHere.forEach((row, i) => {
-        row.id = queued[i].id;
-      });
+      guessHeld = adoptSignupIds(season, gameId, batch);
     }
   );
   settleRosterChange(changeToken, !!result);
-  if (result) {
-    const confirmedCount = result.results.filter((item) => item.status === "confirmed").length;
-    const queuedCount = result.results.filter((item) => item.status === "waitlisted").length;
-    const message =
-      confirmedCount && queuedCount
-        ? `報名完成：${confirmedCount} 位出席，${queuedCount} 位候補`
-        : queuedCount
-          ? queuedCount === 1
-            ? "已加入候補名單"
-            : `${queuedCount} 位已加入候補名單`
-          : confirmedCount === 1
-            ? "報名成功，已加入出席名單"
-            : `報名成功，${confirmedCount} 位已加入出席名單`;
-    toast(message, "good");
-  }
+  if (result) toast(signupResultMessage(result.results), "good");
   // A signup can fill somebody's absence by FIFO matching, which only the
   // server decides, so re-read when this game has an unfilled absence.
   // Other signups keep the fast path.
