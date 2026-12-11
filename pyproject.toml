@@ -131,3 +131,18 @@ forbidden_modules = [
     "volleyflow.db",
     "sqlalchemy",
 ]
+
+# The route helpers depend one way, top to bottom. A `|` between modules
+# makes them independent: no route module imports another, and _audit and
+# _locks do not import each other.
+[[tool.importlinter.contracts]]
+name = "Route modules sit on the rule helpers, which depend one way"
+type = "layers"
+containers = ["volleyflow.api.routes"]
+layers = [
+    "attendance | club_joining | club_members | clubs | developer | games | money | players | reports | season_roster | season_settlement | seasons",
+    "_attendance",
+    "_money",
+    "_audit | _locks",
+    "_people",
+]

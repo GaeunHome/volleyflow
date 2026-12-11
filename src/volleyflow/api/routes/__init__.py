@@ -10,10 +10,13 @@ The layering runs one way:
         v
     _money          what that costs, and the ledger entries it writes
         v
+    _audit, _locks  the record of who changed what, and the row locks
+        v
     _people         who the caller is, and what they may do
 
 `_people` imports nothing else in this package, and nothing imports a
-route module.
+route module. Both hold because import-linter checks this layering (see
+pyproject.toml).
 
 FastAPI matches routes in registration order. No path here can match
 another's (tests check this), so the order below does not matter
