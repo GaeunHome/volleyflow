@@ -95,6 +95,44 @@ def _require_may_sign_up_by_name(
     _require_may_sign_up(db, club_id, current_player, target)
 
 
+# Each write below checks the caller before taking the game lock and again
+# under it. One function per write holds both lists, as
+# _require_may_leave_waitlist does, so the two cannot drift apart.
+
+
+def _require_may_change_leave(
+    db: Session,
+    target_player_id: int,
+    game: GameRow,
+    season: SeasonRow,
+    current_player: PlayerRow,
+) -> None:
+    _require_self_or_organizer(db, season.club_id, current_player, target_player_id)
+    _require_season_open(season)
+    _require_within_change_deadline(db, game, season, current_player)
+
+
+def _require_may_sign_up_for_game(
+    db: Session, name: str, game: GameRow, season: SeasonRow, current_player: PlayerRow
+) -> None:
+    _require_club_access(db, season.club_id, current_player)
+    _require_may_sign_up_by_name(db, season.club_id, current_player, name)
+    _require_season_open(season)
+    _require_within_change_deadline(db, game, season, current_player)
+
+
+def _require_may_cancel_signup(
+    db: Session,
+    drop_in: DropInRow,
+    game: GameRow,
+    season: SeasonRow,
+    current_player: PlayerRow,
+) -> None:
+    _require_may_cancel_drop_in(db, drop_in, season, current_player)
+    _require_season_open(season)
+    _require_within_change_deadline(db, game, season, current_player)
+
+
 @router.post("/absences", response_model=AbsenceOut)
 def record_absence(
     payload: AbsenceCreate,
@@ -103,9 +141,7 @@ def record_absence(
 ) -> AbsenceOut:
     game, season = _game_and_season(db, payload.game_id)
     player = _get_player_by_name(db, season.club_id, payload.player_name)
-    _require_self_or_organizer(db, season.club_id, current_player, player.id)
-    _require_season_open(season)
-    _require_within_change_deadline(db, game, season, current_player)
+    _require_may_change_leave(db, player.id, game, season, current_player)
     if payload.substitute is not None:
         _require_may_sign_up_by_name(
             db, season.club_id, current_player, payload.substitute.player_name
@@ -113,10 +149,8 @@ def record_absence(
 
     game = _lock_game(db, game, season)
     player = _get_player_by_name(db, season.club_id, payload.player_name)
-    _require_self_or_organizer(db, season.club_id, current_player, player.id)
+    _require_may_change_leave(db, player.id, game, season, current_player)
     _require_season_member(db, game.season_id, player.id)
-    _require_season_open(season)
-    _require_within_change_deadline(db, game, season, current_player)
 
     existing = (
         db.query(AbsenceRow)
@@ -195,9 +229,7 @@ def cancel_absence(
     """
     absence = _get_attendance_or_404(db, AbsenceRow, absence_id, "absence")
     game, season = _game_and_season(db, absence.game_id)
-    _require_self_or_organizer(db, season.club_id, current_player, absence.player_id)
-    _require_season_open(season)
-    _require_within_change_deadline(db, game, season, current_player)
+    _require_may_change_leave(db, absence.player_id, game, season, current_player)
 
     game = _lock_game(db, game, season)
     absence = _get_attendance_or_404(
@@ -206,9 +238,7 @@ def cancel_absence(
     if absence.cancelled_at is not None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Already cancelled")
 
-    _require_self_or_organizer(db, season.club_id, current_player, absence.player_id)
-    _require_season_open(season)
-    _require_within_change_deadline(db, game, season, current_player)
+    _require_may_change_leave(db, absence.player_id, game, season, current_player)
 
     # Checked before the absence is cancelled: an open slot now means the
     # member's return still fits.
@@ -405,20 +435,10 @@ def sign_up(
     current_player: PlayerRow = Depends(get_current_player),
 ) -> DropInOut:
     game, season = _game_and_season(db, payload.game_id)
-    _require_club_access(db, season.club_id, current_player)
-    _require_may_sign_up_by_name(
-        db, season.club_id, current_player, payload.player_name
-    )
-    _require_season_open(season)
-    _require_within_change_deadline(db, game, season, current_player)
+    _require_may_sign_up_for_game(db, payload.player_name, game, season, current_player)
 
     game = _lock_game(db, game, season)
-    _require_club_access(db, season.club_id, current_player)
-    _require_season_open(season)
-    _require_within_change_deadline(db, game, season, current_player)
-    _require_may_sign_up_by_name(
-        db, season.club_id, current_player, payload.player_name
-    )
+    _require_may_sign_up_for_game(db, payload.player_name, game, season, current_player)
     player = _get_or_create_player(db, season.club_id, payload.player_name)
     if player.gender is None and payload.gender is not None:
         player.gender = payload.gender
@@ -712,9 +732,7 @@ def cancel_drop_in(
 ) -> DropInCancelOut:
     drop_in = _get_attendance_or_404(db, DropInRow, drop_in_id, "drop-in")
     game, season = _game_and_season(db, drop_in.game_id)
-    _require_may_cancel_drop_in(db, drop_in, season, current_player)
-    _require_season_open(season)
-    _require_within_change_deadline(db, game, season, current_player)
+    _require_may_cancel_signup(db, drop_in, game, season, current_player)
 
     game = _lock_game(db, game, season)
     drop_in = _get_attendance_or_404(db, DropInRow, drop_in_id, "drop-in", refresh=True)
@@ -726,9 +744,7 @@ def cancel_drop_in(
     if drop_in.cancelled_at is not None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Already cancelled")
 
-    _require_may_cancel_drop_in(db, drop_in, season, current_player)
-    _require_season_open(season)
-    _require_within_change_deadline(db, game, season, current_player)
+    _require_may_cancel_signup(db, drop_in, game, season, current_player)
 
     taken_at = _now()
 
