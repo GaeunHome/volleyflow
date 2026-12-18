@@ -118,6 +118,138 @@ in a deployment.
 The LINE-specific parts (LIFF sign-in, the rich menu) can only be tested
 inside the LINE app itself.
 
+## Production backups
+
+The **Production backup** workflow runs daily at 18:17 UTC and is also
+available under **Actions → Production backup → Run workflow**. Its encrypted
+artifacts expire after 30 days. Signed-in GitHub users can download artifacts
+from the public repository. [GitHub artifact downloads](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
+
+### Set up the backup key once
+
+1. Install `age` 1.4.0 or newer on your machine. In Bash, generate a key pair
+   in a private folder and print the public key. [age releases](https://github.com/FiloSottile/age/releases/tag/v1.4.0)
+
+   ```bash
+   umask 077
+   mkdir -p "$HOME/.volleyflow-backup"
+   age-keygen -o "$HOME/.volleyflow-backup/identity.txt"
+   age-keygen -y "$HOME/.volleyflow-backup/identity.txt"
+   ```
+
+2. In the repository, open **Settings → Secrets and variables → Actions →
+   Secrets → New repository secret**. Enter `BACKUP_AGE_RECIPIENT` as the
+   name and paste the public key. Compare the full value with the output of
+   `age-keygen -y` before clicking **Add secret**. Keep `identity.txt` private
+   on your machine. It decrypts every backup encrypted to that public key.
+
+### Set up the read-only backup login
+
+Open `psql` on the production database as the role that owns the tables and
+runs migrations. It needs `CREATEROLE` and authority to grant `CONNECT` on
+the database and `USAGE` on `public`. Replace `<throwaway-password>` with a
+random password that meets Neon's password requirements. Run this block once.
+`NOLOGIN` prevents anyone from connecting with the throwaway password. The
+default privilege applies to tables created by the migration role.
+[Neon restricted-role setup](https://neon.com/docs/manage/roles#create-a-restricted-role-without-exposing-its-password)
+
+```sql
+CREATE ROLE volleyflow_backup NOLOGIN NOINHERIT PASSWORD '<throwaway-password>';
+SELECT current_database() AS backup_db \gset
+GRANT CONNECT ON DATABASE :"backup_db" TO volleyflow_backup;
+GRANT USAGE ON SCHEMA public TO volleyflow_backup;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO volleyflow_backup;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public
+  GRANT SELECT ON TABLES TO volleyflow_backup;
+```
+
+In the Neon console, select the production branch and open **Roles**. Use
+**Reset password** for `volleyflow_backup` to generate the live password.
+Keep the live password out of SQL. Then, in the owner's `psql` session, run
+`ALTER ROLE volleyflow_backup LOGIN;`.
+
+Reconnect as `volleyflow_backup` on the same database. Verify that the first
+query returns zero rows and `can_create` is `false`. The checks use the login's
+effective privileges, including grants through `PUBLIC` or another role.
+
+```sql
+SELECT relation.relname AS table_name
+FROM pg_catalog.pg_class AS relation
+JOIN pg_catalog.pg_namespace AS schema ON schema.oid = relation.relnamespace
+WHERE schema.nspname = 'public'
+  AND relation.relkind IN ('r', 'p', 'v', 'm', 'f')
+  AND (NOT has_table_privilege(relation.oid, 'SELECT')
+       OR has_table_privilege(relation.oid, 'INSERT, UPDATE, DELETE, TRUNCATE')
+       OR has_any_column_privilege(relation.oid, 'INSERT, UPDATE'));
+SELECT has_schema_privilege('public', 'CREATE') AS can_create;
+```
+
+After the checks pass, use **Connect** in the Neon console to select the
+production branch, database, and `volleyflow_backup` role. Turn off connection
+pooling and copy the direct connection string. In GitHub, open **Settings →
+Secrets and variables → Actions → Secrets → New repository secret** and paste
+the string as `BACKUP_DATABASE_URL`.
+
+### Run the first backup
+
+On the default branch, open **Actions → Production backup → Run workflow**
+and select the default branch. Open the successful run and confirm that
+**Artifacts** contains `production-backup-<run-id>-<attempt>`.
+
+The schedule uses the default branch. GitHub pauses scheduled workflows in a
+public repository after 60 days without repository activity. If that happens,
+open **Actions → Production backup** and enable the workflow. [GitHub schedule behavior](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
+
+### Restore a backup into a scratch database
+
+1. In **Actions → Production backup**, open the successful run for the desired
+   date. Under **Artifacts**, download `production-backup-<run-id>-<attempt>`
+   and extract `volleyflow-backup.json.age` into `$HOME/.volleyflow-backup`.
+2. Decrypt the artifact on your machine.
+
+   ```bash
+   umask 077
+   age --decrypt --identity "$HOME/.volleyflow-backup/identity.txt" \
+     --output "$HOME/.volleyflow-backup/volleyflow-backup.json" \
+     "$HOME/.volleyflow-backup/volleyflow-backup.json.age"
+   ```
+
+3. Create a disposable local PostgreSQL database with a login that can apply
+   migrations and write rows. This example uses `postgres` on `localhost`
+   port `5432`. Adjust the local username and port if needed.
+
+   ```bash
+   createdb --host localhost --port 5432 --username postgres volleyflow_scratch
+   ```
+
+   From the repository root, enter the scratch URL in the form
+   `postgresql://postgres:<encoded-password>@localhost:5432/volleyflow_scratch`
+   and display the target with a dry run. The preview uses URL options first,
+   then libpq's environment settings and defaults. Unset `PGSERVICE` and
+   enter a single endpoint directly in the URL.
+
+   ```bash
+   export PYTHON_DOTENV_DISABLED=1
+   read -r -s -p 'Scratch database URL: ' DATABASE_URL
+   printf '\n'
+   export DATABASE_URL
+   uv sync
+   uv run python scripts/restore_db.py "$HOME/.volleyflow-backup/volleyflow-backup.json"
+   ```
+
+4. Compare the displayed host, port and database name with the scratch
+   database you created. Apply the schema and restore the dump only after
+   all three match. The restore replaces all rows in the target database.
+   Tables absent from a supported older dump are left empty.
+
+   ```bash
+   uv run alembic upgrade head &&
+     uv run python scripts/restore_db.py "$HOME/.volleyflow-backup/volleyflow-backup.json" --yes
+   ```
+
+   In the scratch database, compare the row counts with the restore output.
+   Delete the decrypted JSON after you verify the restored data.
+
 ## Checks
 
 The same checks CI runs:

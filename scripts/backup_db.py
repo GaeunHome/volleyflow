@@ -1,15 +1,10 @@
-"""Dumps every row in the database to one JSON file.
-
-A second line of defence after Neon's point-in-time restore, which on
-the free plan reaches only 6 hours back: a plain dump that
-restore_db.py can restore however old it is. Tables come from the
-ORM's own metadata, so the dump is exactly what the models define.
+"""Dumps the tables defined by the ORM to JSON from a read-only snapshot.
 
     uv run python scripts/backup_db.py                    # ./backups/
     uv run python scripts/backup_db.py --out somewhere.json
+    uv run python scripts/backup_db.py --stdout
 
-Reads whichever database DATABASE_URL names (.env holds the dev
-branch). Read-only; restore_db.py writes back.
+Reads the database named by DATABASE_URL.
 """
 
 from __future__ import annotations
@@ -25,6 +20,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from volleyflow.db.backup import validate_dump
 from volleyflow.db.engine import database_url, get_engine
 from volleyflow.db.models import Base
 
@@ -46,39 +42,62 @@ def _json_default(value: Any) -> Any:
     raise TypeError(f"Don't know how to back up a {type(value).__name__}")
 
 
-def dump(out_path: Path) -> None:
+def dump(out_path: Path | None) -> None:
     engine = get_engine()
-    host = urlsplit(database_url()).hostname
-    print(f"backing up from {host}")
+    if out_path is not None:
+        host = urlsplit(database_url()).hostname
+        print(f"backing up from {host}")
 
     data: dict[str, list[dict[str, Any]]] = {}
-    with engine.connect() as conn:
+    with engine.begin() as conn:
+        if conn.dialect.name == "postgresql":
+            conn.exec_driver_sql(
+                "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
+            )
         # Parents before children, so restore_db.py can insert in the same
         # order without disabling foreign keys.
         for table in Base.metadata.sorted_tables:
             rows = [dict(row._mapping) for row in conn.execute(table.select())]
             data[table.name] = rows
-            print(f"  {table.name}: {len(rows)} rows")
+            if out_path is not None:
+                print(f"  {table.name}: {len(rows)} rows")
 
+    payload = json.dumps(data, ensure_ascii=False, default=_json_default, indent=1)
+    if out_path is None:
+        sys.stdout.buffer.write(payload.encode("utf-8"))
+        return
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(
-        json.dumps(data, ensure_ascii=False, default=_json_default, indent=1),
-        encoding="utf-8",
-    )
+    out_path.write_text(payload, encoding="utf-8")
     total = sum(len(rows) for rows in data.values())
     print(f"wrote {total} rows across {len(data)} tables to {out_path}")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument(
         "--out",
         type=Path,
         default=None,
         help="Output file (default: backups/volleyflow-<timestamp>.json)",
     )
+    output.add_argument("--stdout", action="store_true", help="Write JSON to stdout")
+    output.add_argument(
+        "--validate-stream",
+        action="store_true",
+        help="Validate JSON from stdin and emit the table count followed by the JSON",
+    )
     args = parser.parse_args()
 
+    if args.validate_stream:
+        payload = sys.stdin.buffer.read()
+        data = validate_dump(json.loads(payload))
+        sys.stdout.buffer.write(f"{len(data)}\n".encode("ascii"))
+        sys.stdout.buffer.write(payload)
+        return 0
+    if args.stdout:
+        dump(None)
+        return 0
     out_path = args.out or Path("backups") / (
         f"volleyflow-{datetime.now():%Y%m%d-%H%M%S}.json"
     )

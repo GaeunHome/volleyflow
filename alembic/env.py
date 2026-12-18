@@ -22,7 +22,7 @@ if config.config_file_name is not None:
 # server runs a migration too — including the translation of a plain
 # `postgresql://` URL to the psycopg 3 driver.
 load_dotenv()
-config.set_main_option("sqlalchemy.url", database_url())
+config.set_main_option("sqlalchemy.url", database_url().replace("%", "%%"))
 
 target_metadata = Base.metadata
 

@@ -1,10 +1,10 @@
 """Restores a database from a backup_db.py dump. Destructive: every row
 is deleted and replaced with the dump's, not merged.
 
-Refuses to run without --yes and prints the target host first, since
-DATABASE_URL is all that separates the dev branch from production.
+Prints the target host, port and database before writing. Pass --yes
+to restore into the target named by DATABASE_URL.
 
-    uv run python scripts/restore_db.py backups/volleyflow-20260912-090000.json --yes
+    uv run python scripts/restore_db.py backups/volleyflow-sample.json --yes
 """
 
 from __future__ import annotations
@@ -12,15 +12,19 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import os
 import sys
 from datetime import date, datetime, time
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
+from psycopg import pq
 from sqlalchemy import text
+from sqlalchemy.engine import URL, make_url
+from sqlalchemy.exc import ArgumentError
 
+from volleyflow.db.backup import LEGACY_QUEUE_TABLE, validate_restore_dump
 from volleyflow.db.engine import database_url, get_engine
 from volleyflow.db.models import Base
 
@@ -78,14 +82,10 @@ def _defer_self_references(table: Any, rows: list[dict[str, Any]]) -> list[Any]:
     return updates
 
 
-def _from_before_one_signup_table(data: dict[str, list[dict[str, Any]]]) -> None:
-    """Converts a dump taken when the queue was its own table
-    (`waitlist_entries`) into today's shape: queued rows become queued
-    signups in drop_ins. Otherwise an old dump would silently lose
-    everybody waiting. Changes `data` in place.
-    """
-    queue = data.pop("waitlist_entries", None)
-    drop_ins = data.setdefault("drop_ins", [])
+def _convert_signups(
+    drop_ins: list[dict[str, Any]], queue: list[dict[str, Any]]
+) -> None:
+    """Converts legacy drop-in fields and queue rows into current signups."""
     for row in drop_ins:
         if "from_waitlist_at" in row:
             row["queued_at"] = row.pop("from_waitlist_at")
@@ -112,10 +112,15 @@ def _from_before_one_signup_table(data: dict[str, list[dict[str, Any]]]) -> None
 
 
 def restore(dump_path: Path) -> None:
-    data: dict[str, list[dict[str, Any]]] = json.loads(
+    raw = json.loads(
         dump_path.read_text(encoding="utf-8"), object_hook=_json_object_hook
     )
-    _from_before_one_signup_table(data)
+    # A legacy dump stores its queue in a separate table.
+    queue = raw.pop(LEGACY_QUEUE_TABLE, []) if isinstance(raw, dict) else []
+    if not isinstance(queue, list):
+        raise ValueError("Backup must contain a list for waitlist_entries.")
+    data = validate_restore_dump(raw)
+    _convert_signups(data["drop_ins"], queue)
 
     engine = get_engine()
     with engine.begin() as conn:
@@ -158,6 +163,35 @@ def restore(dump_path: Path) -> None:
     print(f"restored {total} rows across {len(data)} tables")
 
 
+def _postgres_endpoint(target: URL) -> tuple[str, int, str | None]:
+    args, options = target.get_dialect()().create_connect_args(target)
+    if (
+        any(args)
+        or {"service", "conninfo", "dsn"}.intersection(options)
+        or "PGSERVICE" in os.environ
+        or any("\0" in str(value) for value in options.values())
+    ):
+        raise ValueError
+
+    defaults = {
+        option.keyword.decode(): (option.val or option.compiled or b"").decode()
+        for option in pq.Conninfo.get_defaults()
+        if option.keyword in {b"host", b"hostaddr", b"port", b"dbname", b"user"}
+    }
+    host = str(options.get("host") or defaults["host"])
+    hostaddr = str(options.get("hostaddr") or defaults["hostaddr"])
+    port = str(options.get("port") or defaults["port"])
+    if any("," in value for value in (host, hostaddr, port)):
+        raise ValueError
+    if not port.isascii() or not port.isdecimal() or not 0 < int(port) < 65536:
+        raise ValueError
+    name = options.get("dbname") or defaults["dbname"]
+    if not name:
+        # libpq uses the connection user as the default database name.
+        name = options.get("user") or defaults["user"]
+    return hostaddr or host or "(local default)", int(port), str(name) if name else None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dump", type=Path, help="A file written by backup_db.py")
@@ -168,8 +202,25 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    host = urlsplit(database_url()).hostname
-    print(f"target database: {host}")
+    try:
+        target = make_url(database_url())
+    except (ArgumentError, KeyError, ValueError):
+        print("DATABASE_URL must contain a valid database URL.", file=sys.stderr)
+        return 1
+    host, port, name = target.host, target.port, target.database
+    if target.get_backend_name() == "postgresql":
+        try:
+            host, port, name = _postgres_endpoint(target)
+        except (ArgumentError, KeyError, ValueError):
+            print(
+                "Use a PostgreSQL URL with a single host, port and database. "
+                "Unset PGSERVICE and put the endpoint directly in the URL.",
+                file=sys.stderr,
+            )
+            return 1
+    print(f"target host: {host or '(default)'}")
+    print(f"target port: {port or '(default)'}")
+    print(f"target database: {name or '(default)'}")
     print(f"dump file: {args.dump}")
     if not args.yes:
         print("dry run only — pass --yes to actually delete and restore")

@@ -13,16 +13,23 @@ the real dev branch.
 """
 
 import json
+import os
+import sys
 from datetime import date, datetime, time
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import MagicMock, call
+from uuid import uuid4
 
+import psycopg
 import pytest
-from sqlalchemy import Engine, func, select
+from sqlalchemy import Connection, Engine, Select, create_engine, event, func, select
 from sqlalchemy.orm import Session
+from sqlalchemy.schema import CreateSchema, DropSchema
 
 import scripts.backup_db as backup_db
 import scripts.restore_db as restore_db
+from volleyflow.db.backup import CORE_TABLES
 from volleyflow.db.engine import get_session
 from volleyflow.db.models import (
     AbsenceRow,
@@ -178,6 +185,265 @@ def test_dump_is_readable_plain_json(sqlite_db: Engine, tmp_path: Path) -> None:
     assert raw["ledger_entries"][0]["amount"] == {"__decimal__": "-5000"}
 
 
+def test_postgres_dump_reads_all_tables_in_one_read_only_snapshot(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    engine = MagicMock(spec=Engine)
+    conn = engine.begin.return_value.__enter__.return_value
+    conn.dialect.name = "postgresql"
+    conn.execute.return_value = []
+    monkeypatch.setattr(backup_db, "get_engine", lambda: engine)
+    monkeypatch.setattr(
+        backup_db, "database_url", lambda: "postgresql://localhost/scratch"
+    )
+
+    backup_db.dump(tmp_path / "backup.json")
+
+    engine.begin.assert_called_once_with()
+    engine.connect.assert_not_called()
+    engine.begin.return_value.__exit__.assert_called_once_with(None, None, None)
+    setup, *reads = conn.method_calls
+    assert setup == call.exec_driver_sql(
+        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
+    )
+    for read, table in zip(reads, Base.metadata.sorted_tables, strict=True):
+        assert read[0] == "execute"
+        assert read.args[0].get_final_froms() == [table]
+
+
+@pytest.mark.postgres
+@pytest.mark.skipif(
+    os.environ.get("VOLLEYFLOW_BACKUP_TEST_POSTGRES") != "1",
+    reason="Requires the disposable loopback Postgres on port 55446",
+)
+def test_postgres_dump_hides_commit_between_table_reads(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    url = "postgresql+psycopg://postgres@127.0.0.1:55446/postgres?hostaddr=127.0.0.1"
+    schema = f"backup_{uuid4().hex}"
+    engine = create_engine(url, connect_args={"options": f"-csearch_path={schema}"})
+    clubs = ClubRow.__table__
+    seasons = SeasonRow.__table__
+    assert Base.metadata.sorted_tables.index(clubs) < Base.metadata.sorted_tables.index(
+        seasons
+    )
+    monkeypatch.setattr(backup_db, "get_engine", lambda: engine)
+    monkeypatch.setattr(backup_db, "database_url", lambda: url)
+
+    @event.listens_for(engine, "after_execute")
+    def _commit_after_clubs_read(
+        conn: Connection, statement: object, *_args: object
+    ) -> None:
+        if not isinstance(statement, Select) or statement.get_final_froms() != [clubs]:
+            return
+        assert conn.exec_driver_sql("SHOW transaction_read_only").scalar_one() == "on"
+        assert (
+            conn.exec_driver_sql("SHOW transaction_isolation").scalar_one()
+            == "repeatable read"
+        )
+        with engine.begin() as writer:
+            writer.execute(
+                clubs.insert().values(
+                    id=1, name="fixture club", created_at=datetime.now()
+                )
+            )
+            writer.execute(seasons.insert().values(id=1, club_id=1, total_venue_cost=0))
+
+    with engine.begin() as conn:
+        conn.execute(CreateSchema(schema))
+    try:
+        Base.metadata.create_all(engine)
+        dump_path = tmp_path / "backup.json"
+
+        backup_db.dump(dump_path)
+
+        data = json.loads(dump_path.read_text(encoding="utf-8"))
+        assert data["clubs"] == []
+        assert data["seasons"] == []
+        event.remove(engine, "after_execute", _commit_after_clubs_read)
+        with engine.connect() as conn:
+            assert conn.execute(select(clubs.c.id)).scalar_one() == 1
+            assert conn.execute(select(seasons.c.club_id)).scalar_one() == 1
+    finally:
+        with engine.begin() as conn:
+            conn.execute(DropSchema(schema, cascade=True))
+        engine.dispose()
+
+
+@pytest.mark.parametrize(
+    "shape", ["array", "empty", "partial", "missing", "extra", "non-list", "queue"]
+)
+def test_restore_with_invalid_dump_stops_before_database_access(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, shape: str
+) -> None:
+    data = {name: [] for name in Base.metadata.tables}
+    if shape == "missing":
+        data.pop("drop_ins")
+    payloads = {
+        "array": [],
+        "empty": {},
+        "partial": {"players": []},
+        "missing": data,
+        "extra": {**data, "other": []},
+        "non-list": {**data, "players": {}},
+        "queue": {**data, "waitlist_entries": {}},
+    }
+    dump_path = tmp_path / "backup.json"
+    dump_path.write_text(json.dumps(payloads[shape]), encoding="utf-8")
+    get_engine = MagicMock()
+    monkeypatch.setattr(restore_db, "get_engine", get_engine)
+
+    with pytest.raises(ValueError, match="Backup must contain"):
+        restore_db.restore(dump_path)
+
+    get_engine.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "settings", "host", "port", "name"),
+    [
+        (
+            "localhost:55443/scratch",
+            {"PGHOST": "other", "PGPORT": "55446", "PGDATABASE": "other"},
+            "localhost",
+            55443,
+            "scratch",
+        ),
+        ("localhost/scratch", {}, "localhost", 5432, "scratch"),
+        (
+            "localhost/scratch",
+            {"PGPORT": "55446"},
+            "localhost",
+            55446,
+            "scratch",
+        ),
+        (
+            "",
+            {"PGHOST": "localhost", "PGPORT": "55446", "PGDATABASE": "scratch"},
+            "localhost",
+            55446,
+            "scratch",
+        ),
+        (
+            "localhost/scratch?host=127.0.0.1&port=55443&dbname=other_scratch",
+            {"PGPORT": "55446"},
+            "127.0.0.1",
+            55443,
+            "other_scratch",
+        ),
+        (
+            "localhost/scratch",
+            {"PGHOSTADDR": "127.0.0.1"},
+            "127.0.0.1",
+            5432,
+            "scratch",
+        ),
+    ],
+)
+def test_restore_dry_run_names_endpoint_without_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    endpoint: str,
+    settings: dict[str, str],
+    host: str,
+    port: int,
+    name: str,
+) -> None:
+    for name_to_clear in ("PGHOST", "PGHOSTADDR", "PGPORT", "PGDATABASE", "PGSERVICE"):
+        monkeypatch.delenv(name_to_clear, raising=False)
+    for key, value in settings.items():
+        monkeypatch.setenv(key, value)
+    url = f"postgresql://fixture-user:fixture%40password@{endpoint}"
+    if not endpoint:
+        url += "/"
+    monkeypatch.setattr(restore_db, "database_url", lambda: url)
+    monkeypatch.setattr(sys, "argv", ["restore_db.py", "backup.json"])
+    get_engine = MagicMock()
+    monkeypatch.setattr(restore_db, "get_engine", get_engine)
+
+    assert restore_db.main() == 0
+
+    output = capsys.readouterr().out
+    assert f"target host: {host}\n" in output
+    assert f"target port: {port}\n" in output
+    assert f"target database: {name}\n" in output
+    assert "fixture-user" not in output
+    assert "password" not in output
+    get_engine.assert_not_called()
+
+
+@pytest.mark.postgres
+@pytest.mark.skipif(
+    os.environ.get("VOLLEYFLOW_BACKUP_TEST_POSTGRES") != "1",
+    reason="Requires the disposable loopback Postgres on port 55446",
+)
+def test_restore_dry_run_displays_the_port_used_by_libpq(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    url = "postgresql://postgres@127.0.0.1/postgres?hostaddr=127.0.0.1"
+    monkeypatch.delenv("PGSERVICE", raising=False)
+    monkeypatch.setenv("PGPORT", "55446")
+    monkeypatch.setenv("DATABASE_URL", url)
+    monkeypatch.setattr(sys, "argv", ["restore_db.py", "backup.json"])
+    with psycopg.connect(url) as conn:
+        port = conn.execute("SELECT inet_server_port()").fetchone()
+
+    assert restore_db.main() == 0
+
+    assert port == (55446,)
+    assert "target port: 55446\n" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "service=fixture",
+        "conninfo=port%3D55446",
+        "host=127.0.0.1:55446&host=localhost:5432",
+    ],
+)
+def test_restore_with_ambiguous_endpoint_stops_before_database_access(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], query: str
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", f"postgresql:///?{query}")
+    monkeypatch.setattr(sys, "argv", ["restore_db.py", "backup.json", "--yes"])
+    restore = MagicMock()
+    monkeypatch.setattr(restore_db, "restore", restore)
+
+    assert restore_db.main() == 1
+
+    assert "target port:" not in capsys.readouterr().out
+    restore.assert_not_called()
+
+
+def test_pre_audit_dump_restores_and_clears_tables_absent_from_backup(
+    sqlite_db: Engine, tmp_path: Path
+) -> None:
+    data = {name: [] for name in CORE_TABLES}
+    data["clubs"].append(
+        {"id": 7, "name": "Fixture club", "created_at": datetime.now()}
+    )
+    dump = tmp_path / "backup.json"
+    dump.write_text(json.dumps(data, default=backup_db._json_default), encoding="utf-8")
+    with sqlite_db.begin() as conn:
+        conn.execute(
+            ErrorEventRow.__table__.insert().values(
+                occurred_at=datetime.now(),
+                method="GET",
+                path="/fixture",
+                error_type="ValueError",
+                message="Fixture error",
+                location="fixture",
+            )
+        )
+
+    restore_db.restore(dump)
+
+    with sqlite_db.connect() as conn:
+        assert conn.execute(select(ClubRow.name)).scalar_one() == "Fixture club"
+        assert conn.execute(select(ErrorEventRow.id)).first() is None
+
+
 def test_restore_without_yes_is_a_dry_run(
     sqlite_db: Engine, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -187,8 +453,6 @@ def test_restore_without_yes_is_a_dry_run(
 
     dump_path = tmp_path / "backup.json"
     backup_db.dump(dump_path)
-
-    import sys
 
     argv = sys.argv
     sys.argv = ["restore_db.py", str(dump_path)]
@@ -438,6 +702,7 @@ def test_a_dump_from_before_the_queue_joined_drop_ins_keeps_the_queue(
     dump_path = tmp_path / "old.json"
     backup_db.dump(dump_path)
     data = json.loads(dump_path.read_text(encoding="utf-8"))
+    data = {name: data[name] for name in CORE_TABLES}
     data["drop_ins"] = [
         {
             "id": 7,

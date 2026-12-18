@@ -1,0 +1,100 @@
+name: Production backup
+
+"on":
+  schedule:
+    - cron: '17 18 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install age
+        run: |
+          archive="$RUNNER_TEMP/age-v1.4.0-linux-amd64.tar.gz"
+          curl --fail --silent --location --output "$archive" \
+            https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-amd64.tar.gz
+          printf '%s  %s\n' '63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd' "$archive" \
+            | sha256sum --check --status
+          tar -xzf "$archive" -C "$RUNNER_TEMP" age/age
+          printf '%s\n' "$RUNNER_TEMP/age" >> "$GITHUB_PATH"
+
+      - name: Validate backup recipient
+        env:
+          BACKUP_AGE_RECIPIENT: ${{ secrets.BACKUP_AGE_RECIPIENT }}
+        run: |
+          if [[ ! "$BACKUP_AGE_RECIPIENT" =~ ^age1(pq1)?[a-z02-9]+$ ]] ||
+             ! age --encrypt --recipient="$BACKUP_AGE_RECIPIENT" </dev/null >/dev/null 2>&1; then
+            echo 'BACKUP_AGE_RECIPIENT must contain a valid native age public key.' >&2
+            exit 1
+          fi
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          enable-cache: false
+
+      - name: Install dependencies
+        run: |
+          if ! uv sync --locked --no-dev >/dev/null 2>&1; then
+            echo 'Backup dependency installation failed.' >&2
+            exit 1
+          fi
+
+      - name: Encrypt production backup
+        id: encrypt
+        env:
+          BACKUP_AGE_RECIPIENT: ${{ secrets.BACKUP_AGE_RECIPIENT }}
+          BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          PYTHON_DOTENV_DISABLED: '1'
+        run: |
+          if [[ -z "$BACKUP_DATABASE_URL" ]]; then
+            echo 'BACKUP_DATABASE_URL is not set.' >&2
+            exit 1
+          fi
+          export -n BACKUP_DATABASE_URL
+          set -o pipefail
+          umask 077
+          encrypted="$RUNNER_TEMP/volleyflow-backup.json.age"
+          trap 'rm -f -- "$encrypted"' EXIT
+
+          # The validator releases the count and JSON only after checking the whole dump.
+          if ! tables="$(
+            DATABASE_URL="$BACKUP_DATABASE_URL" uv run --no-sync python scripts/backup_db.py --stdout 2>/dev/null \
+              | uv run --no-sync python scripts/backup_db.py --validate-stream 2>/dev/null \
+              | { IFS= read -r count && [[ "$count" =~ ^[0-9]+$ ]] &&
+                  age --encrypt --recipient="$BACKUP_AGE_RECIPIENT" --output "$encrypted" >/dev/null 2>&1 &&
+                  printf '%s\n' "$count"; }
+          )" ||
+             [[ ! -s "$encrypted" ]]; then
+            echo 'Production backup failed.' >&2
+            exit 1
+          fi
+
+          bytes="$(wc -c < "$encrypted")"
+          printf 'tables=%d encrypted_bytes=%d\n' "$tables" "$bytes"
+          trap - EXIT
+
+      - name: Upload encrypted backup
+        if: ${{ success() && steps.encrypt.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: production-backup-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/volleyflow-backup.json.age
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Remove encrypted backup
+        if: ${{ always() }}
+        run: rm -f -- "$RUNNER_TEMP/volleyflow-backup.json.age"

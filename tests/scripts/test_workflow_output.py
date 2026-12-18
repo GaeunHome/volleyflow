@@ -1,4 +1,5 @@
 import ast
+import json
 import re
 import shlex
 import shutil
@@ -12,6 +13,7 @@ import yaml
 from sqlalchemy.engine import make_url
 
 from volleyflow.api.error_reporting import report_unhandled_error
+from volleyflow.db.models import Base
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -30,17 +32,298 @@ def _steps(workflow: str) -> dict[str, dict[str, Any]]:
     }
 
 
-def _run_block(run: str, fake_tools: str) -> subprocess.CompletedProcess[str]:
+def _run_block(
+    run: str, fake_tools: str, *, cwd: Path | None = None
+) -> subprocess.CompletedProcess[str]:
     bash = shutil.which("bash")
     if bash is None:
         pytest.skip("Bash is required to execute GitHub Actions run blocks")
     return subprocess.run(  # noqa: S603
-        [bash, "-e", "-s"],
+        [bash, "-e", "-o", "pipefail", "-s"],
         input=f"{fake_tools}\n{run}",
         capture_output=True,
         text=True,
         check=False,
+        cwd=cwd,
+        timeout=30,
     )
+
+
+def test_backup_upload_requires_success_and_targets_only_ciphertext() -> None:
+    source = (WORKFLOWS / "backup.yml").read_text(encoding="utf-8")
+    workflow = yaml.safe_load(source)
+    assert set(workflow["on"]) == {"schedule", "workflow_dispatch"}
+    assert workflow["on"]["schedule"][0]["cron"].split()[2:] == ["*", "*", "*"]
+    assert set(workflow["jobs"]) == {"backup"}
+    job = workflow["jobs"]["backup"]
+    steps = job["steps"]
+    (upload,) = [step for step in steps if "upload-artifact" in step.get("uses", "")]
+    (encrypt,) = [step for step in steps if step.get("id") == "encrypt"]
+    (validate,) = [
+        step for step in steps if step.get("name") == "Validate backup recipient"
+    ]
+    assert steps.index(validate) < steps.index(encrypt) < steps.index(upload)
+    assert "if" not in validate
+    assert "if" not in encrypt
+    assert not job.get("continue-on-error")
+    assert all(not step.get("continue-on-error") for step in steps)
+    assert upload["if"] == "${{ success() && steps.encrypt.outcome == 'success' }}"
+    assert upload["with"]["path"] == "${{ runner.temp }}/volleyflow-backup.json.age"
+    assert upload["with"]["retention-days"] == 30
+    assert upload["with"]["if-no-files-found"] == "error"
+    assert (
+        validate["env"]["BACKUP_AGE_RECIPIENT"] == "${{ secrets.BACKUP_AGE_RECIPIENT }}"
+    )
+    assert (
+        encrypt["env"]["BACKUP_AGE_RECIPIENT"] == "${{ secrets.BACKUP_AGE_RECIPIENT }}"
+    )
+    assert encrypt["env"]["BACKUP_DATABASE_URL"] == "${{ secrets.BACKUP_DATABASE_URL }}"
+    assert encrypt["env"]["PYTHON_DOTENV_DISABLED"] == "1"
+    assert "PRODUCTION_DATABASE_URL" not in source
+    assert all(
+        {"DATABASE_URL", "BACKUP_DATABASE_URL"}.isdisjoint(step.get("env", {}))
+        for step in steps
+        if step is not encrypt
+    )
+    for step in steps:
+        if "uses" in step:
+            assert re.fullmatch(r"[^@]+@[a-f0-9]{40}", step["uses"])
+            assert re.search(
+                rf"{re.escape(step['uses'])} # v\d+\.\d+\.\d+$", source, re.M
+            )
+
+
+@pytest.mark.parametrize("checksum_status", [0, 1])
+def test_backup_age_install_extracts_only_when_checksum_matches(
+    tmp_path: Path, checksum_status: int
+) -> None:
+    tools = f"""
+RUNNER_TEMP="$PWD"
+GITHUB_PATH="$PWD/action-path"
+curl() {{
+    [[ "$6" == */v1.4.0/age-v1.4.0-linux-amd64.tar.gz ]]
+}}
+sha256sum() {{
+    [[ "$*" == '--check --status' ]] || return 2
+    read -r digest archive
+    [[ "$digest" =~ ^[a-f0-9]{{64}}$ ]] || return 2
+    [[ "$archive" == "$RUNNER_TEMP/age-v1.4.0-linux-amd64.tar.gz" ]] || return 2
+    return {checksum_status}
+}}
+tar() {{ touch extracted; }}
+"""
+    result = _run_block(_steps("backup")["Install age"]["run"], tools, cwd=tmp_path)
+
+    assert result.returncode == checksum_status
+    assert (tmp_path / "extracted").exists() == (checksum_status == 0)
+    assert (tmp_path / "action-path").exists() == (checksum_status == 0)
+    assert result.stdout == result.stderr == ""
+
+
+@pytest.mark.parametrize(
+    ("recipient", "age_called", "exit_code"),
+    [
+        ("", False, 1),
+        ("--passphrase", False, 1),
+        ("AGE-SECRET-KEY-FAKE", False, 1),
+        ("age1invalidkey", True, 1),
+        ("age1qpzr", True, 0),
+        ("age1pq1qpzr", True, 0),
+    ],
+)
+def test_backup_recipient_validation_fails_closed_for_invalid_keys(
+    tmp_path: Path, recipient: str, age_called: bool, exit_code: int
+) -> None:
+    fake_age = f"""
+BACKUP_AGE_RECIPIENT={shlex.quote(recipient)}
+age() {{
+    touch age-called
+    echo 'fictional tool output'
+    echo 'fictional tool diagnostic' >&2
+    [[ "$#" == 2 && "$1" == --encrypt ]] &&
+        [[ "$2" == "--recipient=$BACKUP_AGE_RECIPIENT" ]] &&
+        [[ "$BACKUP_AGE_RECIPIENT" != age1invalidkey ]]
+}}
+"""
+    step = _steps("backup")["Validate backup recipient"]
+    result = _run_block(step["run"], fake_age, cwd=tmp_path)
+
+    assert (tmp_path / "age-called").exists() == age_called
+    assert result.returncode == exit_code
+    assert result.stdout == ""
+    expected = "BACKUP_AGE_RECIPIENT must contain a valid native age public key.\n"
+    assert result.stderr == (expected if exit_code else "")
+
+
+@pytest.mark.parametrize("sync_status", [0, 1])
+def test_backup_dependency_install_keeps_tool_output_private(sync_status: int) -> None:
+    fake_uv = f"""
+uv() {{
+    echo 'fictional tool output'
+    echo 'fictional tool diagnostic' >&2
+    return {sync_status}
+}}
+"""
+    step = _steps("backup")["Install dependencies"]
+    result = _run_block(step["run"], fake_uv)
+
+    assert result.returncode == sync_status
+    assert result.stdout == ""
+    expected = "Backup dependency installation failed.\n" if sync_status else ""
+    assert result.stderr == expected
+
+
+def _run_backup_pipeline(
+    tmp_path: Path,
+    payload: str,
+    *,
+    database_url: str = "fictional-database-credential",
+    dump_status: int = 0,
+    age_status: int = 0,
+    interrupt: str = "",
+) -> subprocess.CompletedProcess[str]:
+    python = shlex.quote(Path(sys.executable).as_posix())
+    backup_script = shlex.quote((ROOT / "scripts" / "backup_db.py").as_posix())
+    cancel = f'kill -{interrupt} "$main_pid"' if interrupt else ""
+    fake_tools = f"""
+RUNNER_TEMP="$PWD"
+main_pid=$BASHPID
+export DATABASE_URL=unrelated-database-credential
+export BACKUP_DATABASE_URL={shlex.quote(database_url)}
+BACKUP_AGE_RECIPIENT=age1qpzr
+uv() {{
+    [[ "$#" == 5 && "$1 $2 $3" == 'run --no-sync python' ]] || return 2
+    [[ "$4" == scripts/backup_db.py ]] || return 2
+    case "$5" in
+        --stdout)
+            touch dump-called
+            [[ "$DATABASE_URL" == fictional-database-credential ]] || return 2
+            printf '%s' {shlex.quote(payload)}
+            echo "$DATABASE_URL fictional-player" >&2
+            return {dump_status}
+            ;;
+        --validate-stream)
+            {python} {backup_script} --validate-stream
+            ;;
+        *) return 2 ;;
+    esac
+}}
+age() {{
+    touch age-called
+    [[ "$#" == 4 && "$1" == --encrypt && "$3" == --output ]] || return 2
+    [[ "$2" == "--recipient=$BACKUP_AGE_RECIPIENT" ]] || return 2
+    [[ "$4" == "$RUNNER_TEMP/volleyflow-backup.json.age" ]] || return 2
+    [[ "$(cat)" == {shlex.quote(payload)} ]] || return 2
+    printf '%s' 'fixture-ciphertext' > "$4"
+    {cancel}
+    echo 'fictional tool output'
+    echo 'fictional tool diagnostic' >&2
+    return {age_status}
+}}
+"""
+    step = _steps("backup")["Encrypt production backup"]
+    # The step enables pipefail itself, even without the runner's shell options.
+    return _run_block(step["run"], f"set +o pipefail\n{fake_tools}", cwd=tmp_path)
+
+
+@pytest.fixture
+def backup_tables() -> dict[str, list[dict[str, str]]]:
+    data: dict[str, list[dict[str, str]]] = {name: [] for name in Base.metadata.tables}
+    data["players"] = [{"name": "fictional-player"}]
+    return data
+
+
+@pytest.mark.parametrize(
+    ("dump_status", "age_status"), [(0, 0), (1, 0), (0, 1)], ids=["ok", "dump", "age"]
+)
+def test_backup_pipeline_publishes_only_on_success(
+    tmp_path: Path,
+    backup_tables: dict[str, list[dict[str, str]]],
+    dump_status: int,
+    age_status: int,
+) -> None:
+    result = _run_backup_pipeline(
+        tmp_path,
+        json.dumps(backup_tables),
+        dump_status=dump_status,
+        age_status=age_status,
+    )
+
+    error = "Production backup failed.\n" if dump_status or age_status else ""
+    assert result.returncode == bool(error)
+    assert result.stderr == error
+    assert result.stdout == (
+        "" if error else f"tables={len(backup_tables)} encrypted_bytes=18\n"
+    )
+    expected_files = {"dump-called", "age-called"}
+    if not error:
+        expected_files.add("volleyflow-backup.json.age")
+    assert {path.name for path in tmp_path.iterdir()} == expected_files
+
+
+def test_backup_without_database_secret_stops_before_dump(tmp_path: Path) -> None:
+    result = _run_backup_pipeline(tmp_path, "{}", database_url="")
+
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert result.stderr == "BACKUP_DATABASE_URL is not set.\n"
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize(
+    "shape",
+    ["array", "empty", "partial", "missing", "extra", "non-list", "invalid-json"],
+)
+def test_backup_with_invalid_dump_stops_before_encryption(
+    tmp_path: Path, backup_tables: dict[str, list[dict[str, str]]], shape: str
+) -> None:
+    if shape == "missing":
+        backup_tables.pop("players")
+    payload = {
+        "array": "[]",
+        "empty": "{}",
+        "partial": '{"players": []}',
+        "missing": json.dumps(backup_tables),
+        "extra": json.dumps({**backup_tables, "other": []}),
+        "non-list": json.dumps({**backup_tables, "players": {}}),
+        "invalid-json": '{"players":',
+    }[shape]
+
+    result = _run_backup_pipeline(tmp_path, payload)
+
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert result.stderr == "Production backup failed.\n"
+    assert {path.name for path in tmp_path.iterdir()} == {"dump-called"}
+
+
+@pytest.mark.parametrize("interrupt", ["TERM", "KILL"])
+def test_backup_cancellation_leaves_no_plaintext(
+    tmp_path: Path, backup_tables: dict[str, list[dict[str, str]]], interrupt: str
+) -> None:
+    result = _run_backup_pipeline(
+        tmp_path, json.dumps(backup_tables), interrupt=interrupt
+    )
+
+    assert result.returncode != 0
+    assert result.stdout == ""
+    files = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
+    assert files.pop("dump-called") == files.pop("age-called") == b""
+    expected = {"volleyflow-backup.json.age": b"fixture-ciphertext"}
+    assert files == (expected if interrupt == "KILL" else {})
+
+
+def test_backup_cleanup_removes_ciphertext_even_after_failure(tmp_path: Path) -> None:
+    step = _steps("backup")["Remove encrypted backup"]
+    assert step["if"] == "${{ always() }}"
+    encrypted = tmp_path / "volleyflow-backup.json.age"
+    encrypted.touch()
+
+    result = _run_block(step["run"], 'RUNNER_TEMP="$PWD"', cwd=tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    assert not encrypted.exists()
+    assert result.stdout == result.stderr == ""
 
 
 @pytest.mark.parametrize(
