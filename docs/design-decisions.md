@@ -177,8 +177,8 @@ the test setup does, and a test fails if that line goes missing.
 
 ## Code layout
 
-`api/routes/` is the one place where layering is held by convention
-rather than by a tool:
+`api/routes/` layers one way, and `import-linter` fails the build if a
+module reaches upward or one route module imports another:
 
 ```
 routes (one module per resource): request in, response out
@@ -186,6 +186,9 @@ routes (one module per resource): request in, response out
 _attendance   the rules about who is on court
     v
 _money        what that costs, and what it writes to the ledger
+    v
+_audit        the record of who changed what
+_locks        the row locks that order concurrent writes
     v
 _people       who the caller is, and what they may do
 ```
