@@ -10,7 +10,7 @@ from fastapi import (
     HTTPException,
     status,
 )
-from sqlalchemy import case, func
+from sqlalchemy import case, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 
@@ -86,8 +86,11 @@ def _payment_replay(
 
 def _is_client_token_conflict(error: IntegrityError) -> bool:
     original = error.orig
+    diagnostics = getattr(original, "diag", None)
     return (
-        getattr(getattr(original, "diag", None), "constraint_name", None)
+        getattr(original, "sqlstate", None) == "23505"
+        and getattr(diagnostics, "table_name", None) == "ledger_entries"
+        and getattr(diagnostics, "constraint_name", None)
         == "uq_ledger_entries_client_token"
     ) or (
         getattr(original, "sqlite_errorcode", None) == SQLITE_CONSTRAINT_UNIQUE
@@ -402,14 +405,20 @@ def reverse_payment(
     """Undoes a payment or refund marked by mistake with an opposite
     entry; the original stays.
     """
-    entry = db.get(LedgerEntryRow, entry_id)
-    if entry is None:
+    reference = db.execute(
+        select(LedgerEntryRow.club_id, LedgerEntryRow.season_id).where(
+            LedgerEntryRow.id == entry_id
+        )
+    ).one_or_none()
+    if reference is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No such ledger entry")
-    _require_organizer(db, entry.club_id, current_player)
-    if entry.season_id is None:
-        _lock_club_balance(db, entry.club_id)
+    club_id, season_id = reference
+    _require_organizer(db, club_id, current_player)
+    if season_id is None:
+        _lock_club_balance(db, club_id)
     else:
-        _lock_season(db, _get_season_or_404(db, entry.season_id))
+        _lock_season(db, _get_season_or_404(db, season_id))
+    # A merge can move ownership while the undo waits for the club lock.
     entry = db.get(LedgerEntryRow, entry_id, populate_existing=True)
     if entry is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No such ledger entry")

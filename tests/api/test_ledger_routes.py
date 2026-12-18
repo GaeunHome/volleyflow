@@ -1,6 +1,22 @@
 """Tests for drop-in fee charging, season settlement, and the ledger."""
 
+from unittest.mock import DEFAULT, Mock
+
+import pytest
 from fastapi.testclient import TestClient
+from psycopg import Error
+from sqlalchemy import (
+    CheckConstraint,
+    Column,
+    Integer,
+    MetaData,
+    Table,
+    UniqueConstraint,
+    text,
+)
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+from sqlalchemy.schema import CreateTable
 
 from tests.api.factories import (
     auth_headers,
@@ -9,6 +25,85 @@ from tests.api.factories import (
     join_club,
     start_season,
 )
+from tests.api.test_p1_concurrency import Court
+from tests.api.test_p1_concurrency import court as court
+from volleyflow.api.routes import money
+from volleyflow.api.schemas import PaymentCreate
+from volleyflow.db.engine import get_session
+from volleyflow.db.models import PlayerRow
+
+
+@pytest.mark.postgres
+@pytest.mark.parametrize(
+    ("table", "constraint", "check", "expected"),
+    [
+        ("ledger_entries", "uq_ledger_entries_client_token", True, False),
+        ("audit_probe", "uq_ledger_entries_client_token", False, False),
+        ("ledger_entries", "uq_other_column", False, False),
+        ("ledger_entries", "uq_ledger_entries_client_token", False, True),
+    ],
+)
+def test_postgres_payment_matcher_only_accepts_the_ledger_token_unique_violation(
+    table: str, constraint: str, check: bool, expected: bool
+) -> None:
+    rule = (
+        CheckConstraint("amount = 1", name=constraint)
+        if check
+        else UniqueConstraint("amount", name=constraint)
+    )
+    relation = Table(
+        table, MetaData(), Column("amount", Integer), rule, prefixes=["TEMPORARY"]
+    )
+    with get_session() as db:
+        db.execute(CreateTable(relation))
+        db.execute(relation.insert().values(amount=1))
+
+        with pytest.raises(IntegrityError) as error:
+            db.execute(relation.insert().values(amount=2 if check else 1))
+
+        assert money._is_client_token_conflict(error.value) is expected
+
+
+@pytest.mark.postgres
+@pytest.mark.parametrize("audit_fails", [False, True])
+def test_payment_retry_replays_only_the_original_payment(
+    court: Court, monkeypatch: pytest.MonkeyPatch, audit_fails: bool
+) -> None:
+    url = f"/clubs/{court.club_id}/players/{court.organizer_id}/payments"
+    payload = {"amount": "100", "client_token": f"quartz-{court.club_id}"}
+    original = court.client.post(url, json=payload)
+    assert original.status_code == 200, original.text
+    lookup = Mock(wraps=money._payment_replay, side_effect=[None, DEFAULT])
+    monkeypatch.setattr(money, "_payment_replay", lookup)
+
+    def fail_audit(db: Session, *_args: object, **_kwargs: object) -> None:
+        db.execute(
+            text("""
+            CREATE TEMP TABLE audit_probe (
+                amount int CONSTRAINT uq_ledger_entries_client_token CHECK (amount > 0)
+            )
+            """)
+        )
+        db.execute(text("INSERT INTO audit_probe VALUES (-1)"))
+
+    if audit_fails:
+        monkeypatch.setattr(money, "_audit", fail_audit)
+
+    with get_session() as db:
+        actor = db.get(PlayerRow, court.organizer_id)
+        assert actor is not None
+        payment = PaymentCreate.model_validate(payload)
+        if audit_fails:
+            with pytest.raises(IntegrityError) as error:
+                money.record_payment(court.club_id, actor.id, payment, db, actor)
+            detail = error.value.orig
+            assert isinstance(detail, Error)
+            assert detail.diag.table_name == "audit_probe"
+            assert lookup.call_count == 1
+        else:
+            replay = money.record_payment(court.club_id, actor.id, payment, db, actor)
+            assert replay.id == original.json()["id"]
+            assert lookup.call_count == 2
 
 
 def test_sign_up_charges_the_drop_in_fee(client: TestClient) -> None:

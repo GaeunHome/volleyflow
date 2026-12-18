@@ -13,6 +13,7 @@ from sqlalchemy import (
     ColumnElement,
     Enum,
     ForeignKey,
+    ForeignKeyConstraint,
     Identity,
     Index,
     Numeric,
@@ -121,6 +122,7 @@ class SeasonRow(Base):
         CheckConstraint(
             "ac_surcharge >= 0", name="ck_seasons_ac_surcharge_non_negative"
         ),
+        UniqueConstraint("id", "club_id", name="uq_seasons_id_club_id"),
         Index("ix_seasons_club_id", "club_id"),
     )
 
@@ -178,7 +180,10 @@ class SeasonMemberRow(Base):
 class GameRow(Base):
     __tablename__ = "games"
 
-    __table_args__ = (Index("ix_games_season_id", "season_id"),)
+    __table_args__ = (
+        UniqueConstraint("id", "season_id", name="uq_games_id_season_id"),
+        Index("ix_games_season_id", "season_id"),
+    )
 
     id: Mapped[int] = mapped_column(Identity(), primary_key=True)
     season_id: Mapped[int] = mapped_column(ForeignKey("seasons.id"))
@@ -367,6 +372,20 @@ class LedgerEntryRow(Base):
     __tablename__ = "ledger_entries"
 
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["season_id", "club_id"],
+            ["seasons.id", "seasons.club_id"],
+            name="fk_ledger_entries_season_club",
+        ),
+        ForeignKeyConstraint(
+            ["game_id", "season_id"],
+            ["games.id", "games.season_id"],
+            name="fk_ledger_entries_game_season",
+        ),
+        CheckConstraint(
+            "game_id IS NULL OR season_id IS NOT NULL",
+            name="ck_ledger_entries_game_requires_season",
+        ),
         Index("ix_ledger_entries_player_id", "player_id"),
         Index("ix_ledger_entries_season_id", "season_id"),
         Index("ix_ledger_entries_club_id", "club_id"),

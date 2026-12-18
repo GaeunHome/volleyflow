@@ -1,8 +1,12 @@
 """A payment or refund marked by mistake can be undone, once, by the organizer."""
 
+from decimal import Decimal
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from tests.api.factories import (
     auth_headers,
@@ -11,6 +15,12 @@ from tests.api.factories import (
     join_club,
     start_season,
 )
+from tests.api.test_p1_concurrency import Court, _overlap
+from tests.api.test_p1_concurrency import court as court
+from volleyflow.api.routes import club_members, money
+from volleyflow.api.schemas import PlayerMerge
+from volleyflow.db.engine import get_session
+from volleyflow.db.models import LedgerEntryRow, PlayerRow
 
 
 def _club_with_alice(client: TestClient) -> tuple[int, int, int]:
@@ -108,3 +118,56 @@ def test_a_member_cannot_undo_a_payment(client: TestClient) -> None:
     response = client.post(f"/ledger-entries/{paid}/reverse", headers=member)
 
     assert response.status_code == 403
+
+
+@pytest.mark.postgres
+@pytest.mark.parametrize("season_linked", [False, True])
+def test_payment_undo_overlapping_a_merge_credits_the_retained_player(
+    court: Court, season_linked: bool
+) -> None:
+    base = f"/clubs/{court.club_id}"
+    guest = court.client.post(f"{base}/guests", json={"name": "Nimvo"})
+    assert guest.status_code == 200, guest.text
+    duplicate = guest.json()["id"]
+    kept_payment = _pay(court.client, court.club_id, court.organizer_id, "100")
+    payload: dict[str, object] = {
+        "amount": "150",
+        "client_token": f"quartz-{kept_payment}",
+    }
+    if season_linked:
+        payload["season_id"] = court.season()["id"]
+    payment = court.client.post(f"{base}/players/{duplicate}/payments", json=payload)
+    assert payment.status_code == 200, payment.text
+    payment_id = payment.json()["id"]
+
+    def merge(db: Session, actor: PlayerRow) -> None:
+        club_members.merge_players(
+            court.club_id,
+            court.organizer_id,
+            PlayerMerge(duplicate_id=duplicate),
+            db,
+            actor,
+        )
+
+    def undo(db: Session, actor: PlayerRow) -> None:
+        money.reverse_payment(payment_id, db, actor)
+
+    # The merge holds its transaction open while undo reaches the club lock.
+    assert _overlap(
+        court, merge, undo, unlocked_gate="WHERE ledger_entries.reverses_entry_id"
+    ) == (200, 200)
+
+    with get_session() as db:
+        rows = db.scalars(
+            select(LedgerEntryRow).where(
+                LedgerEntryRow.club_id == court.club_id,
+                LedgerEntryRow.player_id.in_([court.organizer_id, duplicate]),
+            )
+        ).all()
+        reversal = next(row for row in rows if row.reverses_entry_id == payment_id)
+        assert {row.player_id for row in rows} == {court.organizer_id}
+        assert sum(row.amount for row in rows) == Decimal("100")
+        assert reversal.amount == Decimal("-150")
+        original = next(row for row in rows if row.id == payment_id)
+        assert original.client_token == payload["client_token"]
+        assert reversal.season_id == original.season_id
