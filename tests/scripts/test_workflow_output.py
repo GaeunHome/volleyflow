@@ -326,6 +326,32 @@ def test_backup_cleanup_removes_ciphertext_even_after_failure(tmp_path: Path) ->
     assert result.stdout == result.stderr == ""
 
 
+@pytest.mark.parametrize("api_base", [None, "https://api.club.example/v[1-2]/"])
+def test_keep_warm_passes_the_api_path_to_curl_literally(api_base: str | None) -> None:
+    step = _steps("keep-warm")["Ping /health"]
+    fallback = re.fullmatch(
+        r"\$\{\{ vars\.VOLLEYFLOW_API_BASE \|\| '([^']+)' \}\}",
+        step["env"]["VOLLEYFLOW_API_BASE"],
+    )
+    assert fallback is not None
+    configured = api_base or fallback[1]
+    fake_curl = f"""
+VOLLEYFLOW_API_BASE={shlex.quote(configured)}
+curl() {{
+    printf '%s\\n' "$@" >&2
+    printf 200
+}}
+"""
+
+    result = _run_block(step["run"], fake_curl)
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "awake (HTTP 200) on attempt 1\n"
+    args = result.stderr.splitlines()
+    assert "--globoff" in args
+    assert args[-2:] == ["--", f"{configured.rstrip('/')}/health"]
+
+
 @pytest.mark.parametrize(
     ("workflow", "name"),
     [
@@ -428,9 +454,11 @@ uv() {{
 def test_notice_command_start_failure_prints_only_the_fixed_diagnostic(
     workflow: str, name: str
 ) -> None:
+    step = _steps(workflow)[name]
+    assert step["env"]["VOLLEYFLOW_APP_URL"] == "${{ vars.VOLLEYFLOW_APP_URL }}"
     fake_uv = "uv() { echo 'synthetic dependency startup error' >&2; return 2; }"
 
-    result = _run_block(_steps(workflow)[name]["run"], fake_uv)
+    result = _run_block(step["run"], fake_uv)
 
     assert result.returncode == 2
     assert result.stdout == MISSING_NOTICE_SUMMARY

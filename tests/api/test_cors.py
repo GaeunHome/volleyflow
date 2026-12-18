@@ -71,21 +71,21 @@ def test_anything_outside_the_local_network_is_refused(origin: str) -> None:
     assert re.fullmatch(main._PRIVATE_LAN_ORIGIN, origin) is None
 
 
-def test_production_offers_no_lan_origin_at_all(
+def test_configured_origins_are_allowed_without_local_sign_in(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # The pattern is only wired in when local sign-in is on. Production
-    # sets neither, so the app it builds has no regex to match against.
-    monkeypatch.delenv("VOLLEYFLOW_DEV_LOGIN", raising=False)
+    with monkeypatch.context() as settings:
+        settings.delenv("VOLLEYFLOW_DEV_LOGIN", raising=False)
+        settings.setenv("VOLLEYFLOW_ALLOWED_ORIGINS", "https://club.example")
 
-    reloaded = importlib.reload(main)
+        reloaded = importlib.reload(main)
 
     assert reloaded._dev_login is False
     cors = next(
         m for m in reloaded.app.user_middleware if m.cls.__name__ == "CORSMiddleware"
     )
     assert cors.kwargs["allow_origin_regex"] is None
-    assert cors.kwargs["allow_origins"] == ["https://marksu1104.github.io"]
+    assert cors.kwargs["allow_origins"] == ["https://club.example"]
 
 
 def test_turning_on_local_sign_in_wires_the_pattern_in(

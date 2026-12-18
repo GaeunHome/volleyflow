@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 from volleyflow.api.access_logging import AccessLogFilter
 from volleyflow.api.error_reporting import ErrorReportingMiddleware, store_error_event
 from volleyflow.api.routes import router
+from volleyflow.deployment import allowed_origins
 from volleyflow.pricing import PricingError
 
 # Swagger UI and the OpenAPI schema map the whole API, so they are off
@@ -38,9 +39,6 @@ app = FastAPI(
     lifespan=_lifespan,
 )
 
-# The frontend is served from GitHub Pages, a different origin.
-_ALLOWED_ORIGINS = ["https://marksu1104.github.io"]
-
 # Local pages on another port, or on a phone on the same network, are
 # allowed only when local sign-in is on. Private IPv4 ranges only (RFC
 # 1918).
@@ -59,7 +57,7 @@ app.add_middleware(ErrorReportingMiddleware)
 app.state.error_store = store_error_event
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=_ALLOWED_ORIGINS,
+    allow_origins=allowed_origins(),
     allow_origin_regex=_PRIVATE_LAN_ORIGIN if _dev_login else None,
     allow_methods=["*"],
     allow_headers=["*"],

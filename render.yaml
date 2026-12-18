@@ -21,6 +21,12 @@ services:
         sync: false
       - key: LINE_LIFF_CHANNEL_ID
         sync: false
+      - key: VOLLEYFLOW_ALLOWED_ORIGINS
+        sync: false
+      - key: VOLLEYFLOW_APP_URL
+        sync: false
+      - key: VOLLEYFLOW_LEDGER_URL
+        sync: false
       - key: DEVELOPER_LINE_USER_ID
         sync: false
       - key: INVITE_TOKEN_SECRET

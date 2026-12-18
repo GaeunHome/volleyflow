@@ -14,6 +14,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
 from datetime import date, datetime, time
 from decimal import Decimal
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
@@ -44,6 +45,14 @@ from volleyflow.schedule import GameStatus
 
 SentMessages = list[tuple[str, str]]
 client = _client
+_MEMBER_LINK = "https://liff.line.me/member-fixture"
+_LEDGER_LINK = "https://liff.line.me/ledger-fixture"
+
+
+@pytest.fixture(autouse=True)
+def _notice_links(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(reminders, "APP_URL", _MEMBER_LINK)
+    monkeypatch.setattr(reminders, "LEDGER_URL", _LEDGER_LINK)
 
 
 # The sent_messages fixture lives in tests/conftest.py so it covers the
@@ -256,7 +265,7 @@ def test_the_roster_status_counts_who_is_playing_away_and_queued(
         "候補：1 人",
         "",
         "場次與報名：",
-        "https://liff.line.me/2011156233-6CouG6VI",
+        _MEMBER_LINK,
     ]
 
 
@@ -496,18 +505,7 @@ def _charge(db_session: Session, season: SeasonRow, player: PlayerRow, amount: s
 def test_every_message_carries_a_way_back_into_the_app(
     db_session: Session, sent_messages: SentMessages
 ) -> None:
-    """A notice that names a problem without offering a route to act on
-    it sends the reader off to find the app themselves — and the join
-    digest was worse, naming a screen it gave no way to reach.
-
-    All four push paths in one test on purpose: a fifth message type
-    added later without the link fails here rather than shipping quietly,
-    as long as it is added to this assertion too.
-
-    The literal address, not `reminders.APP_URL`, which would only
-    compare the constant to itself. This pins the real LIFF app, so
-    changing it has to be deliberate.
-    """
+    """Every notice gives the reader a LIFF link to act on it."""
     season = _season(db_session, minimum_roster=5, club_name="晴光館")
     game = _short_game(db_session, season)
     _waiting_to_join(db_session, season, "新人一")
@@ -528,9 +526,31 @@ def test_every_message_carries_a_way_back_into_the_app(
 
     assert len(sent_messages) == 4, "名單確定、待核准、候補遞補、繳費通知"
     links = [text.splitlines()[-1] for _user_id, text in sent_messages]
-    assert links[:3] == ["https://liff.line.me/2011156233-6CouG6VI"] * 3
+    assert links[:3] == [_MEMBER_LINK] * 3
     # The fee notice opens 我的帳務, on this club.
-    assert links[3] == f"https://liff.line.me/2011156233-SWicoUre?club={season.club_id}"
+    assert links[3] == f"{_LEDGER_LINK}?club={season.club_id}"
+
+
+def test_fee_notice_with_query_selects_the_recipient_club(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        reminders,
+        "LEDGER_URL",
+        f"{_LEDGER_LINK}?src=fee&tag=one&tag=two&club=999&blank=#fees",
+    )
+    season = _season(db_session)
+    due = reminders.FeeDue(1, Decimal(500), Decimal(0), Decimal(500))
+
+    link = urlsplit(reminders.fee_notice_text(db_session, season, due).splitlines()[-1])
+
+    assert parse_qs(link.query, keep_blank_values=True) == {
+        "src": ["fee"],
+        "tag": ["one", "two"],
+        "club": [str(season.club_id)],
+        "blank": [""],
+    }
+    assert link.fragment == "fees"
 
 
 def test_a_promoted_player_is_told_which_night_is_theirs(
@@ -779,7 +799,7 @@ def test_the_fee_notice_states_the_season_the_refund_and_what_is_due(
         "應繳金額：$4230",
         "",
         "帳務明細：",
-        f"https://liff.line.me/2011156233-SWicoUre?club={season.club_id}",
+        f"{_LEDGER_LINK}?club={season.club_id}",
     ]
 
 

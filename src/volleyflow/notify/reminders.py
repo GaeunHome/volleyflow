@@ -20,6 +20,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -35,20 +36,15 @@ from volleyflow.db.models import (
     SeasonMemberRow,
     SeasonRow,
 )
+from volleyflow.deployment import app_url, ledger_url
 from volleyflow.notify.line_client import push_to_user
 from volleyflow.schedule import GameStatus, change_deadline
 
 logger = logging.getLogger("volleyflow.reminders")
 
-# Every push ends with a link to the member app. A liff.line.me address,
-# because only a LIFF URL opens inside LINE with the user signed in. No LIFF
-# app points at the organizer pages, so notices for organizers name the
-# screen instead of linking to it.
-APP_URL = "https://liff.line.me/2011156233-6CouG6VI"
-LEDGER_URL = "https://liff.line.me/2011156233-SWicoUre"
-"""我的帳務 (ledger.html), a LIFF app of its own because a LIFF app has one
-endpoint. `?club=` opens that club's breakdown.
-"""
+# Notices link to a LIFF app so LINE opens with the reader signed in.
+APP_URL = app_url()
+LEDGER_URL = ledger_url()
 
 _WEEKDAYS = "一二三四五六日"
 
@@ -513,11 +509,19 @@ def fee_notice_text(session: Session, season: SeasonRow, due: FeeDue) -> str:
     body.append(f"本季季費：${due.fee}")
     body.extend(_earlier_lines(due))
     body += ["", f"應繳金額：${due.due}"]
+    ledger = urlsplit(LEDGER_URL)
+    query = [
+        (key, value)
+        for key, value in parse_qsl(ledger.query, keep_blank_values=True)
+        if key != "club"
+    ]
+    query.append(("club", str(season.club_id)))
+    link = ledger._replace(query=urlencode(query)).geturl()
     return _message(
         "繳費通知",
         _club_name(session, season.club_id),
         body,
-        ("帳務明細", f"{LEDGER_URL}?club={season.club_id}"),
+        ("帳務明細", link),
     )
 
 

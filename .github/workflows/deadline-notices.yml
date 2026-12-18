@@ -45,3 +45,4 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
           LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
+          VOLLEYFLOW_APP_URL: ${{ vars.VOLLEYFLOW_APP_URL }}

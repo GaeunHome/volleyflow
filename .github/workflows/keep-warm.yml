@@ -20,10 +20,12 @@ jobs:
     steps:
       # /health touches no database, so this does not wake Neon too.
       - name: Ping /health
+        env:
+          VOLLEYFLOW_API_BASE: ${{ vars.VOLLEYFLOW_API_BASE || 'https://volleyflow.onrender.com' }}
         run: |
           for attempt in 1 2 3; do
-            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 \
-              https://volleyflow.onrender.com/health) && [ "$code" = "200" ] && {
+            code=$(curl --globoff -s -o /dev/null -w '%{http_code}' --max-time 60 \
+              -- "${VOLLEYFLOW_API_BASE%/}/health") && [ "$code" = "200" ] && {
               echo "awake (HTTP $code) on attempt $attempt"; exit 0; }
             echo "attempt $attempt got '${code:-no response}', retrying"
             sleep 20

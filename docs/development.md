@@ -49,8 +49,10 @@ Set `VOLLEYFLOW_DOCS=1` as well to get the interactive API docs at
 the whole API.
 
 A page talks to the API on whatever host served it, as long as that host
-is this machine or a private network address; anywhere else it talks to
-production (`apiBase()` in `frontend/js/common/api.js`).
+is this machine or a private network address. Public deployments use the
+API base in the frontend source. The
+[fork deployment checklist](deploy.md#5-fork-deployment-checklist) covers
+the one-time address rewrite and the API and GitHub Actions variables.
 
 ## Sample data
 
