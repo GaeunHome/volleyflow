@@ -97,7 +97,7 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
 
       - name: Postgres tests
-        run: uv run pytest -m postgres
+        run: uv run pytest -m postgres --durations=20
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
 

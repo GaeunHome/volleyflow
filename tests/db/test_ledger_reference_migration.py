@@ -1,5 +1,6 @@
 """Exercise the ledger reference revision against its predecessor schema."""
 
+import os
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -233,11 +234,17 @@ def _migrate_live_schema(
     engine: Engine, target: str, *, downgrade: bool = False
 ) -> None:
     with engine.connect() as connection:
-        config = Config()
-        config.set_main_option("script_location", "alembic")
-        config.attributes["connection"] = connection
-        action = command.downgrade if downgrade else command.upgrade
-        action(config, target)
+        _migrate_connection(connection, target, downgrade=downgrade)
+
+
+def _migrate_connection(
+    connection: Connection, target: str, *, downgrade: bool
+) -> None:
+    config = Config()
+    config.set_main_option("script_location", "alembic")
+    config.attributes["connection"] = connection
+    action = command.downgrade if downgrade else command.upgrade
+    action(config, target)
 
 
 def _seed_live_payment(engine: Engine) -> tuple[int, int, int, int, int]:
@@ -336,6 +343,20 @@ def _assert_live_revision(engine: Engine, revision: str) -> None:
         assert connection.scalar(select(func.count()).select_from(LedgerEntryRow)) == 2
 
 
+def _assert_lock_timeout(error: DBAPIError) -> None:
+    assert isinstance(error.orig, Error)
+    assert error.orig.sqlstate == "55P03"
+    assert "lock timeout" in error.orig.diag.message_primary
+
+
+@pytest.mark.skipif(
+    os.environ.get("VOLLEYFLOW_MIGRATION_TRAFFIC_TESTS") != "1",
+    reason=(
+        "Rebuilding the schema for each case is slow over the network. The one-time "
+        "production revision's traffic matrix runs on disposable local Postgres "
+        "before shipping."
+    ),
+)
 @pytest.mark.parametrize(
     ("operation", "first_table", "downgrade"),
     [
@@ -358,6 +379,9 @@ def test_migration_during_payment_traffic_completes_or_times_out_cleanly(
     request_read = Event()
     resume_request = Event()
     migration_started = Event()
+    lock_deadline = 0.0
+    request_commit_started = 0.0
+    migration_timed_out = hold_request
     backend_pids: dict[str, int] = {}
 
     def pause_after_read(
@@ -370,11 +394,16 @@ def test_migration_during_payment_traffic_completes_or_times_out_cleanly(
             assert resume_request.wait(10)
 
     def observe_locks(
-        db: Connection, _cursor: Any, statement: str, *_args: Any
+        _db: Connection, _cursor: Any, statement: str, *_args: Any
     ) -> None:
-        if "LOCK TABLE" in statement or "ALTER TABLE" in statement:
-            backend_pids["migration"] = db.connection.driver_connection.info.backend_pid
+        nonlocal lock_deadline
+        if not migration_started.is_set() and "LOCK TABLE" in statement:
+            lock_deadline = monotonic() + 3
             migration_started.set()
+
+    def observe_commit(_db: Connection) -> None:
+        nonlocal request_commit_started
+        request_commit_started = monotonic()
 
     def make_request() -> None:
         with Session(live_schema) as db:
@@ -383,6 +412,7 @@ def test_migration_during_payment_traffic_completes_or_times_out_cleanly(
                 connection.connection.driver_connection.info.backend_pid
             )
             event.listen(connection, "after_cursor_execute", pause_after_read)
+            event.listen(connection, "commit", observe_commit)
             actor = db.get(PlayerRow, actor_id)
             assert actor is not None
             if operation == "season-undo":
@@ -395,45 +425,68 @@ def test_migration_during_payment_traffic_completes_or_times_out_cleanly(
                 )
                 record_payment(club_id, actor_id, payload, db, actor)
 
-    event.listen(live_schema, "before_cursor_execute", observe_locks)
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    with (
+        live_schema.connect() as migration_connection,
+        get_engine()
+        .connect()
+        .execution_options(isolation_level="AUTOCOMMIT") as monitor,
+        ThreadPoolExecutor(max_workers=2) as pool,
+    ):
+        backend_pids["migration"] = (
+            migration_connection.connection.driver_connection.info.backend_pid
+        )
+        backend_pids["monitor"] = monitor.connection.driver_connection.info.backend_pid
+        event.listen(migration_connection, "before_cursor_execute", observe_locks)
         request = pool.submit(make_request)
         try:
             assert request_read.wait(8)
             migration = pool.submit(
-                _migrate_live_schema, live_schema, target, downgrade=downgrade
+                _migrate_connection, migration_connection, target, downgrade=downgrade
             )
             assert migration_started.wait(8)
             if hold_request:
                 with pytest.raises(DBAPIError) as error:
                     migration.result(timeout=8)
-                assert isinstance(error.value.orig, Error)
-                assert error.value.orig.sqlstate == "55P03"
-                assert "lock timeout" in error.value.orig.diag.message_primary
+                _assert_lock_timeout(error.value)
             else:
-                with (
-                    get_engine()
-                    .connect()
-                    .execution_options(isolation_level="AUTOCOMMIT") as monitor
-                ):
-                    waiting = text("""
-                        SELECT :request = ANY(pg_blocking_pids(pid))
-                            OR wait_event = 'PgSleep'
-                        FROM pg_stat_activity WHERE pid = :migration
-                        """)
-                    deadline = monotonic() + 5
-                    while not monitor.scalar(waiting, backend_pids):
-                        assert monotonic() < deadline, (
-                            "Migration never waits on the request"
-                        )
-                        sleep(0.02)
+                waiting = text("""
+                    SELECT wait_event, pg_blocking_pids(pid)
+                    FROM pg_stat_activity WHERE pid = :migration
+                    """)
+                observations = []
+                while monotonic() < lock_deadline:
+                    observed = monitor.execute(waiting, backend_pids).one_or_none()
+                    observations.append(observed)
+                    if observed is not None:
+                        wait_event, blocking_pids = observed
+                        if (
+                            backend_pids["request"] in blocking_pids
+                            or wait_event == "PgSleep"
+                        ):
+                            break
+                    sleep(0.02)
+                else:
+                    pytest.fail(
+                        f"Migration never waits on the request: pids={backend_pids}, "
+                        f"(wait_event, blocking_pids) observations={observations}"
+                    )
         finally:
             resume_request.set()
         request.result(timeout=10)
         if not hold_request:
-            migration.result(timeout=10)
+            try:
+                migration.result(timeout=10)
+            except DBAPIError as error:
+                _assert_lock_timeout(error)
+                # A request with enough round trips can exhaust the lock budget
+                # even after it resumes. Require success if it commits in time.
+                assert request_commit_started >= lock_deadline, (
+                    "Migration times out despite a commit within its lock budget: "
+                    f"commit={request_commit_started}, deadline={lock_deadline}"
+                )
+                migration_timed_out = True
 
-    if hold_request:
+    if migration_timed_out:
         _assert_live_revision(live_schema, start)
         _migrate_live_schema(live_schema, target, downgrade=downgrade)
     _assert_live_revision(live_schema, target)

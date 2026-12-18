@@ -241,7 +241,7 @@ def test_dev_migration_connection_error_masks_the_database_name() -> None:
             ("run alembic current", "run alembic upgrade head", "run alembic current"),
             0,
         ),
-        ("Postgres tests", ("run pytest -m postgres",), 1),
+        ("Postgres tests", ("run pytest -m postgres --durations=20",), 1),
     ],
 )
 def test_dev_database_steps_keep_full_tool_output(
@@ -252,7 +252,7 @@ DATABASE_URL=postgresql://fictional-host.invalid/fixture
 uv() {
     echo "output from: $*"
     echo "diagnostics from: $*" >&2
-    if [[ "$*" == 'run pytest -m postgres' ]]; then
+    if [[ "$*" == 'run pytest -m postgres --durations=20' ]]; then
         return 1
     fi
 }
