@@ -129,7 +129,8 @@ from the public repository. [GitHub artifact downloads](https://docs.github.com/
 
 ### Set up the backup key once
 
-1. Install `age` 1.4.0 or newer on your machine. In Bash, generate a key pair
+1. Install `age` 1.4.0 or newer on your machine (on Windows,
+   `winget install --id FiloSottile.age -e`). In Bash, generate a key pair
    in a private folder and print the public key. [age releases](https://github.com/FiloSottile/age/releases/tag/v1.4.0)
 
    ```bash
@@ -144,53 +145,73 @@ from the public repository. [GitHub artifact downloads](https://docs.github.com/
    name and paste the public key. Compare the full value with the output of
    `age-keygen -y` before clicking **Add secret**. Keep `identity.txt` private
    on your machine. It decrypts every backup encrypted to that public key.
+   Keep a second copy offline, such as on a USB drive: if every copy of
+   `identity.txt` is lost, no backup can be decrypted.
 
 ### Set up the read-only backup login
 
-Open `psql` on the production database as the role that owns the tables and
-runs migrations. It needs `CREATEROLE` and authority to grant `CONNECT` on
-the database and `USAGE` on `public`. Replace `<throwaway-password>` with a
-random password that meets Neon's password requirements. Run this block once.
-`NOLOGIN` prevents anyone from connecting with the throwaway password. The
-default privilege applies to tables created by the migration role.
+In the Neon console, select the production branch and open the **SQL Editor**
+on the production database. Every block below runs there, as the editor's
+default role. First confirm that this role owns the tables and so runs the
+migrations: both columns must name the same role. The default privilege in
+the next block applies only to tables this role creates.
+
+```sql
+SELECT current_user,
+       string_agg(DISTINCT tableowner, ', ') AS table_owners
+FROM pg_tables WHERE schemaname = 'public';
+```
+
+Replace `<throwaway-password>` with a random password that meets Neon's
+password requirements, and run this block once. `NOLOGIN` prevents anyone from
+connecting with the throwaway password.
 [Neon restricted-role setup](https://neon.com/docs/manage/roles#create-a-restricted-role-without-exposing-its-password)
 
 ```sql
 CREATE ROLE volleyflow_backup NOLOGIN NOINHERIT PASSWORD '<throwaway-password>';
-SELECT current_database() AS backup_db \gset
-GRANT CONNECT ON DATABASE :"backup_db" TO volleyflow_backup;
+DO $$
+BEGIN
+  EXECUTE format('GRANT CONNECT ON DATABASE %I TO volleyflow_backup',
+                 current_database());
+END
+$$;
 GRANT USAGE ON SCHEMA public TO volleyflow_backup;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO volleyflow_backup;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
   GRANT SELECT ON TABLES TO volleyflow_backup;
 ```
 
-In the Neon console, select the production branch and open **Roles**. Use
-**Reset password** for `volleyflow_backup` to generate the live password.
-Keep the live password out of SQL. Then, in the owner's `psql` session, run
-`ALTER ROLE volleyflow_backup LOGIN;`.
-
-Reconnect as `volleyflow_backup` on the same database. Verify that the first
-query returns zero rows and `can_create` is `false`. The checks use the login's
-effective privileges, including grants through `PUBLIC` or another role.
+Check the login's effective privileges, including grants through `PUBLIC` or
+another role. `problem_tables` must be `0`, `tables` the number of tables in
+the schema, and `can_create` `false`.
 
 ```sql
-SELECT relation.relname AS table_name
-FROM pg_catalog.pg_class AS relation
-JOIN pg_catalog.pg_namespace AS schema ON schema.oid = relation.relnamespace
-WHERE schema.nspname = 'public'
-  AND relation.relkind IN ('r', 'p', 'v', 'm', 'f')
-  AND (NOT has_table_privilege(relation.oid, 'SELECT')
-       OR has_table_privilege(relation.oid, 'INSERT, UPDATE, DELETE, TRUNCATE')
-       OR has_any_column_privilege(relation.oid, 'INSERT, UPDATE'));
-SELECT has_schema_privilege('public', 'CREATE') AS can_create;
+SELECT
+  (SELECT count(*)
+   FROM pg_catalog.pg_class AS relation
+   JOIN pg_catalog.pg_namespace AS schema ON schema.oid = relation.relnamespace
+   WHERE schema.nspname = 'public'
+     AND relation.relkind IN ('r', 'p', 'v', 'm', 'f')
+     AND (NOT has_table_privilege('volleyflow_backup', relation.oid, 'SELECT')
+          OR has_table_privilege('volleyflow_backup', relation.oid,
+                                 'INSERT, UPDATE, DELETE, TRUNCATE')
+          OR has_any_column_privilege('volleyflow_backup', relation.oid,
+                                      'INSERT, UPDATE'))) AS problem_tables,
+  (SELECT count(*) FROM pg_tables WHERE schemaname = 'public') AS tables,
+  has_schema_privilege('volleyflow_backup', 'public', 'CREATE') AS can_create;
 ```
 
-After the checks pass, use **Connect** in the Neon console to select the
-production branch, database, and `volleyflow_backup` role. Turn off connection
-pooling and copy the direct connection string. In GitHub, open **Settings →
-Secrets and variables → Actions → Secrets → New repository secret** and paste
-the string as `BACKUP_DATABASE_URL`.
+Open **Roles** on the production branch and use **Reset password** for
+`volleyflow_backup` to generate the live password. Keep the live password out
+of SQL. Then, in the SQL Editor, run `ALTER ROLE volleyflow_backup LOGIN;`.
+
+Use **Connect** in the Neon console to select the production branch, database,
+and `volleyflow_backup` role. Turn off connection pooling, so the backup reads
+one snapshot over a direct connection, and copy the connection string. In
+GitHub, open **Settings → Secrets and variables → Actions → Secrets → New
+repository secret** and paste the string as `BACKUP_DATABASE_URL`. The live
+password needs no other copy: to change it, reset it again and replace the
+secret.
 
 ### Run the first backup
 

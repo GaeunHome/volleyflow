@@ -27,19 +27,19 @@ def _url(role: str, database: str) -> str:
 
 
 def _runbook_sql() -> tuple[str, str, str]:
+    """The owner check, the role setup and the privilege check, in order."""
     section = (
         RUNBOOK.read_text(encoding="utf-8")
         .split("### Set up the read-only backup login", 1)[1]
         .split("###", 1)[0]
     )
-    setup, verification = re.findall(r"```sql\n(.*?)```", section, re.S)
-    table_checks, schema_check, _ = verification.split(";")
-    return setup, table_checks, schema_check
+    owner_check, setup, verification = re.findall(r"```sql\n(.*?)```", section, re.S)
+    return owner_check, setup, verification
 
 
 def test_neon_setup_keeps_the_live_password_out_of_sql() -> None:
     instructions = RUNBOOK.read_text(encoding="utf-8")
-    setup, _, _ = _runbook_sql()
+    _, setup, _ = _runbook_sql()
 
     assert r"\password" not in instructions
     assert not re.search(
@@ -87,9 +87,7 @@ def local_admin(
 def _configured_backup(
     admin: psycopg.Connection[TupleRow], database: str
 ) -> Iterator[None]:
-    setup, _, _ = _runbook_sql()
-    setup = setup.replace("SELECT current_database() AS backup_db \\gset\n", "")
-    setup = setup.replace(':"backup_db"', sql.Identifier(database).as_string(admin))
+    _, setup, _ = _runbook_sql()
     setup = setup.replace("<throwaway-password>", "Fixture-Throwaway-91!")
 
     with psycopg.connect(_url(OWNER, database), autocommit=True) as owner:
@@ -112,21 +110,22 @@ def _configured_backup(
 def test_documented_backup_login_passes_until_granted_effective_writes(
     local_admin: psycopg.Connection[TupleRow],
 ) -> None:
-    _, table_checks, schema_check = _runbook_sql()
+    owner_check, _, verification = _runbook_sql()
     with (
         _scratch_database(local_admin) as database,
         psycopg.connect(_url(OWNER, database), autocommit=True) as owner,
     ):
         owner.execute("CREATE TABLE public.backup_check (name text)")
         owner.execute("INSERT INTO public.backup_check VALUES ('before')")
+        assert owner.execute(owner_check).fetchone() == (OWNER, OWNER)
         with (
             _configured_backup(local_admin, database),
             psycopg.connect(_url(BACKUP, database), autocommit=True) as backup,
         ):
             owner.execute("CREATE TABLE public.backup_future (id int)")
 
-            assert backup.execute(table_checks).fetchall() == []
-            assert backup.execute(schema_check).fetchone() == (False,)
+            # The editor runs the check as the owner; it names the login.
+            assert owner.execute(verification).fetchone() == (0, 2, False)
             assert backup.execute(
                 "SELECT count(*) FROM public.backup_future"
             ).fetchone() == (0,)
@@ -147,7 +146,7 @@ def test_documented_backup_login_passes_until_granted_effective_writes(
                     )
                 )
 
-                assert backup.execute(table_checks).fetchall() == [("backup_check",)]
+                assert owner.execute(verification).fetchone() == (1, 2, False)
                 if privilege == "UPDATE (name)":
                     assert (
                         backup.execute(
@@ -163,7 +162,7 @@ def test_documented_backup_login_passes_until_granted_effective_writes(
                 )
 
             owner.execute("GRANT CREATE ON SCHEMA public TO PUBLIC")
-            assert backup.execute(schema_check).fetchone() == (True,)
+            assert owner.execute(verification).fetchone() == (0, 2, True)
             owner.execute("REVOKE CREATE ON SCHEMA public FROM PUBLIC")
 
             local_admin.execute("CREATE ROLE backup_check_writer")
@@ -175,7 +174,7 @@ def test_documented_backup_login_passes_until_granted_effective_writes(
                     "GRANT DELETE ON public.backup_check TO backup_check_writer"
                 )
 
-                assert backup.execute(table_checks).fetchall() == [("backup_check",)]
+                assert owner.execute(verification).fetchone() == (1, 2, False)
             finally:
                 owner.execute(
                     "REVOKE DELETE ON public.backup_check FROM backup_check_writer"
