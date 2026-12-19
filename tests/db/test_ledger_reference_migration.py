@@ -52,7 +52,17 @@ _CONSTRAINTS = {
     "ck_ledger_entries_game_requires_season",
 }
 
-pytestmark = pytest.mark.postgres
+pytestmark = [
+    pytest.mark.postgres,
+    pytest.mark.skipif(
+        os.environ.get("VOLLEYFLOW_MIGRATION_TESTS") != "1",
+        reason=(
+            "The ledger-reference revision is deployed. Its predecessor-schema and "
+            "traffic checks rebuild schemas, so run them explicitly on disposable "
+            "Postgres with VOLLEYFLOW_MIGRATION_TESTS=1."
+        ),
+    ),
+]
 
 
 @pytest.fixture
@@ -349,14 +359,6 @@ def _assert_lock_timeout(error: DBAPIError) -> None:
     assert "lock timeout" in error.orig.diag.message_primary
 
 
-@pytest.mark.skipif(
-    os.environ.get("VOLLEYFLOW_MIGRATION_TRAFFIC_TESTS") != "1",
-    reason=(
-        "Rebuilding the schema for each case is slow over the network. The one-time "
-        "production revision's traffic matrix runs on disposable local Postgres "
-        "before shipping."
-    ),
-)
 @pytest.mark.parametrize(
     ("operation", "first_table", "downgrade"),
     [

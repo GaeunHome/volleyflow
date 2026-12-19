@@ -25,8 +25,8 @@ from tests.api.factories import (
     join_club,
     start_season,
 )
-from tests.api.test_p1_concurrency import Court
-from tests.api.test_p1_concurrency import court as court
+from tests.api.postgres_fixtures import Court
+from tests.api.postgres_fixtures import court as court
 from volleyflow.api.routes import money
 from volleyflow.api.schemas import PaymentCreate
 from volleyflow.db.engine import get_session

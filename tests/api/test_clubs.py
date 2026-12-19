@@ -1,6 +1,7 @@
+from decimal import Decimal
+
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import delete
 
 from tests.api.factories import (
     assert_games_locked_before_writes,
@@ -8,12 +9,9 @@ from tests.api.factories import (
     create_club,
     start_season,
 )
-from tests.api.test_p1_concurrency import Court
-from tests.api.test_p1_concurrency import court as _court
-from volleyflow.db.engine import get_session
-from volleyflow.db.models import PlayerRow
-
-court = _court
+from tests.api.postgres_fixtures import Court
+from tests.api.postgres_fixtures import court as court
+from volleyflow.db.models import PLAYING
 
 
 def test_club_deletion_with_a_season_payment_preserves_the_receipt(
@@ -47,14 +45,13 @@ def test_club_deletion_with_a_season_payment_preserves_the_receipt(
 def test_club_deletion_locks_club_and_seasons_before_checking_payments(
     court: Court,
 ) -> None:
-    court.season()
-    paid = court.season()
-    [player_id] = paid["member_ids"]
-    payment = court.client.post(
-        f"/clubs/{court.club_id}/players/{player_id}/payments",
-        json={"amount": "500", "season_id": paid["id"]},
-    )
-    assert payment.status_code == 200, payment.text
+    with court.seed() as seed:
+        seed.season()
+        paid = seed.season()
+        [player_id] = paid.member_ids
+        payment = seed.payment(player_id, Decimal("500"), season_id=paid.id)
+        assert payment.amount == Decimal("500")
+        assert payment.season_id == paid.id
 
     with capture_postgres_sql() as statements:
         response = court.client.delete(f"/clubs/{court.club_id}")
@@ -81,22 +78,17 @@ def test_club_deletion_locks_club_and_seasons_before_checking_payments(
 def test_club_deletion_locks_games_across_seasons_before_deleting_attendance(
     court: Court,
 ) -> None:
-    first = court.season(two_games=True)
-    second = court.season()
-    players = {court.organizer_id, *first["member_ids"], *second["member_ids"]}
-    for season in (first, second):
-        signup = court.signup(season["games"][0]["id"], "Quorvex")
-        assert signup["status"] == "confirmed"
-        players.add(signup["player_id"])
+    with court.seed() as seed:
+        first = seed.season(two_games=True)
+        second = seed.season()
+        for season in (first, second):
+            signup = seed.signup(season, season.game_ids[0], "Quorvex")
+            assert signup.status == PLAYING
 
     with capture_postgres_sql() as statements:
         response = court.client.delete(f"/clubs/{court.club_id}")
 
     assert response.status_code == 204, response.text
-    with get_session() as db:
-        db.execute(delete(PlayerRow).where(PlayerRow.id.in_(players)))
-        db.commit()
-
     assert_games_locked_before_writes(statements, game_count=3)
     deleted = [
         sql.split()[2]

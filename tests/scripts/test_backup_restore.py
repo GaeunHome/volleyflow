@@ -498,17 +498,14 @@ def test_restores_a_real_disaster_on_neon(tmp_path: Path) -> None:
     half the SQLite tests above can't exercise).
     """
     club_id = 999_990
-    # Committed in dependency order, one level at a time, rather than
-    # relying on the ORM to topologically sort four unrelated adds in a
-    # single flush — it doesn't reliably order across autonomous
-    # single-object adds with no relationship() linking them.
-    with get_session() as session:
+    # Flush each foreign-key level in one transaction so the complete fixture
+    # is visible to the backup connection.
+    with get_session() as session, session.begin():
         session.add(
             ClubRow(id=club_id, name="restore drill", created_at=datetime(2026, 1, 1))
         )
         session.add(PlayerRow(id=club_id, name="restore drill organizer"))
-        session.commit()
-    with get_session() as session:
+        session.flush()
         session.add(
             ClubMemberRow(
                 club_id=club_id,
@@ -527,11 +524,10 @@ def test_restores_a_real_disaster_on_neon(tmp_path: Path) -> None:
                 recorded_at=datetime(2026, 1, 1),
             )
         )
-        session.commit()
-    with get_session() as session:
-        # An undone payment: the one row shape that points back into its
-        # own table, and so the one whose restore depends on the order
-        # rows are inserted in rather than the order tables are.
+        session.flush()
+        # An undone payment: the one row shape that points back into its own
+        # table, and so the one whose restore depends on the order rows are
+        # inserted in rather than the order tables are.
         session.add(
             LedgerEntryRow(
                 id=club_id + 1,
@@ -543,7 +539,6 @@ def test_restores_a_real_disaster_on_neon(tmp_path: Path) -> None:
                 reverses_entry_id=club_id,
             )
         )
-        session.commit()
 
     dump_path = tmp_path / "neon_backup.json"
     try:
@@ -580,9 +575,11 @@ def test_restores_a_real_disaster_on_neon(tmp_path: Path) -> None:
                 recorded_at=datetime(2026, 1, 1),
             )
             session.add(fresh)
+            session.flush()
+            fresh_id = fresh.id
             session.commit()
-            assert fresh.id is not None
-            assert fresh.id != club_id
+            assert fresh_id is not None
+            assert fresh_id != club_id
     finally:
         with get_session() as session:
             session.query(LedgerEntryRow).filter(

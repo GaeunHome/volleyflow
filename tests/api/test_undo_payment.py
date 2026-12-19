@@ -15,8 +15,9 @@ from tests.api.factories import (
     join_club,
     start_season,
 )
-from tests.api.test_p1_concurrency import Court, _overlap
-from tests.api.test_p1_concurrency import court as court
+from tests.api.postgres_fixtures import Court
+from tests.api.postgres_fixtures import court as court
+from tests.api.test_p1_concurrency import _overlap
 from volleyflow.api.routes import club_members, money
 from volleyflow.api.schemas import PlayerMerge
 from volleyflow.db.engine import get_session
@@ -125,20 +126,19 @@ def test_a_member_cannot_undo_a_payment(client: TestClient) -> None:
 def test_payment_undo_overlapping_a_merge_credits_the_retained_player(
     court: Court, season_linked: bool
 ) -> None:
-    base = f"/clubs/{court.club_id}"
-    guest = court.client.post(f"{base}/guests", json={"name": "Nimvo"})
-    assert guest.status_code == 200, guest.text
-    duplicate = guest.json()["id"]
-    kept_payment = _pay(court.client, court.club_id, court.organizer_id, "100")
-    payload: dict[str, object] = {
-        "amount": "150",
-        "client_token": f"quartz-{kept_payment}",
-    }
-    if season_linked:
-        payload["season_id"] = court.season()["id"]
-    payment = court.client.post(f"{base}/players/{duplicate}/payments", json=payload)
-    assert payment.status_code == 200, payment.text
-    payment_id = payment.json()["id"]
+    with court.seed() as seed:
+        guest = seed.player("Nimvo")
+        assert guest.line_user_id is None
+        duplicate = guest.id
+        kept_payment = seed.payment(court.organizer_id, Decimal("100"))
+        client_token = f"quartz-{kept_payment.id}"
+        season_id = seed.season().id if season_linked else None
+        payment = seed.payment(
+            duplicate, Decimal("150"), season_id=season_id, client_token=client_token
+        )
+        assert payment.amount == Decimal("150")
+        assert payment.season_id == season_id
+        payment_id = payment.id
 
     def merge(db: Session, actor: PlayerRow) -> None:
         club_members.merge_players(
@@ -169,5 +169,5 @@ def test_payment_undo_overlapping_a_merge_credits_the_retained_player(
         assert sum(row.amount for row in rows) == Decimal("100")
         assert reversal.amount == Decimal("-150")
         original = next(row for row in rows if row.id == payment_id)
-        assert original.client_token == payload["client_token"]
+        assert original.client_token == client_token
         assert reversal.season_id == original.season_id

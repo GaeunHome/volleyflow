@@ -1,9 +1,7 @@
 """Force overlapping requests to reach the same decision in separate transactions."""
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
-from datetime import timedelta
 from decimal import Decimal
 from threading import Event
 from time import monotonic, sleep
@@ -11,15 +9,13 @@ from typing import Any
 
 import pytest
 from fastapi import HTTPException
-from fastapi.testclient import TestClient
-from sqlalchemy import delete, event, text
+from sqlalchemy import event, func, select, text
 from sqlalchemy.orm import Session
 
-from tests.api.factories import create_club, start_season
-from volleyflow.api import auth
-from volleyflow.api.main import app
+from tests.api.postgres_fixtures import Court
+from tests.api.postgres_fixtures import court as court
 from volleyflow.api.routes import attendance, games, money, season_settlement, seasons
-from volleyflow.api.routes._people import _today_in_taiwan
+from volleyflow.api.routes._people import _now
 from volleyflow.api.schemas import (
     AbsenceCreate,
     DropInCreate,
@@ -32,92 +28,16 @@ from volleyflow.api.schemas import (
 from volleyflow.db.engine import get_session
 from volleyflow.db.models import (
     PLAYING,
+    QUEUED,
     AbsenceRow,
-    AuditEventRow,
-    ClubMemberRow,
-    ClubRow,
     DropInRow,
-    GameRow,
     LedgerEntryRow,
     PlayerRow,
-    SeasonMemberRow,
     SeasonRow,
 )
 from volleyflow.ledger import EntryType
 
 pytestmark = pytest.mark.postgres
-
-
-@dataclass
-class Court:
-    client: TestClient
-    club_id: int
-    organizer_id: int
-
-    def season(self, *, capacity: int = 2, two_games: bool = False) -> dict[str, Any]:
-        tomorrow = _today_in_taiwan() + timedelta(days=1)
-        dates = [str(tomorrow)]
-        if two_games:
-            dates.append(str(tomorrow + timedelta(days=7)))
-        return start_season(
-            self.client,
-            club_id=self.club_id,
-            total_venue_cost="1000",
-            capacity=capacity,
-            game_dates=dates,
-            member_names=["Fenvik"],
-        )
-
-    def signup(self, game_id: int, name: str) -> dict[str, Any]:
-        response = self.client.post(
-            "/drop-ins", json={"game_id": game_id, "player_name": name}
-        )
-        assert response.status_code == 200, response.text
-        return response.json()
-
-
-@pytest.fixture
-def court(monkeypatch: pytest.MonkeyPatch) -> Iterator[Court]:
-    monkeypatch.setattr(auth, "verify_id_token", lambda token: token)
-    with TestClient(app) as client:
-        club = create_club(client, "Quartz Race Court")
-        club_id = club["id"]
-        organizer_id = club["organizer_id"]
-        try:
-            yield Court(client, club_id, organizer_id)
-        finally:
-            with get_session() as db:
-                season_ids = db.query(SeasonRow.id).filter(SeasonRow.club_id == club_id)
-                game_ids = db.query(GameRow.id).filter(
-                    GameRow.season_id.in_(season_ids)
-                )
-                players = [
-                    player_id
-                    for (player_id,) in db.query(ClubMemberRow.player_id).filter(
-                        ClubMemberRow.club_id == club_id
-                    )
-                ]
-                db.execute(
-                    delete(LedgerEntryRow).where(LedgerEntryRow.club_id == club_id)
-                )
-                db.execute(delete(DropInRow).where(DropInRow.game_id.in_(game_ids)))
-                db.execute(delete(AbsenceRow).where(AbsenceRow.game_id.in_(game_ids)))
-                db.execute(delete(GameRow).where(GameRow.season_id.in_(season_ids)))
-                db.execute(
-                    delete(SeasonMemberRow).where(
-                        SeasonMemberRow.season_id.in_(season_ids)
-                    )
-                )
-                db.execute(delete(SeasonRow).where(SeasonRow.club_id == club_id))
-                db.execute(
-                    delete(ClubMemberRow).where(ClubMemberRow.club_id == club_id)
-                )
-                db.execute(
-                    delete(AuditEventRow).where(AuditEventRow.club_id == club_id)
-                )
-                db.execute(delete(ClubRow).where(ClubRow.id == club_id))
-                db.execute(delete(PlayerRow).where(PlayerRow.id.in_(players)))
-                db.commit()
 
 
 Operation = Callable[[Session, PlayerRow], object]
@@ -169,23 +89,21 @@ def _overlap(
 
 
 def test_concurrent_settlement_books_one_refund_and_cash_payment(court: Court) -> None:
-    season = court.season()
-    sid = season["id"]
-    game_id = season["games"][0]["id"]
-    response = court.client.post(
-        "/absences",
-        json={
-            "game_id": game_id,
-            "player_name": "Fenvik",
-            "substitute": {"player_name": "Nimvo"},
-        },
-    )
-    assert response.status_code == 200, response.text
-    player_id = season["member_ids"][0]
-    payment = court.client.post(
-        f"/clubs/{court.club_id}/players/{player_id}/payments", json={"amount": "500"}
-    )
-    assert payment.status_code == 200, payment.text
+    with court.seed() as seed:
+        season = seed.season()
+        sid = season.id
+        game_id = season.game_ids[0]
+        player_id = season.member_ids[0]
+        absence = AbsenceRow(player_id=player_id, game_id=game_id, recorded_at=_now())
+        seed.db.add(absence)
+        seed.db.flush()
+        substitute = seed.signup(season, game_id, "Nimvo")
+        substitute.covers_absence_id = absence.id
+        assert substitute.status == PLAYING
+        assert substitute.covers_absence_id == absence.id
+        payment = seed.payment(player_id, Decimal("500"))
+        assert payment.amount == Decimal("500")
+
     payload = SeasonSettleRequest.model_validate(
         {"cash": [{"player_id": player_id, "amount": "-500"}]}
     )
@@ -196,20 +114,25 @@ def test_concurrent_settlement_books_one_refund_and_cash_payment(court: Court) -
     outcomes = _overlap(court, settle, settle, unlocked_gate="UPDATE seasons SET")
 
     with get_session() as db:
-        entries = db.query(LedgerEntryRow).filter(LedgerEntryRow.season_id == sid)
-        assert (
-            outcomes,
-            entries.filter_by(entry_type=EntryType.ABSENCE_REFUND).count(),
-            entries.filter_by(entry_type=EntryType.PAYMENT).count(),
-        ) == ((200, 400), 1, 1)
+        refunds, payments = db.execute(
+            select(
+                func.count().filter(
+                    LedgerEntryRow.entry_type == EntryType.ABSENCE_REFUND
+                ),
+                func.count().filter(LedgerEntryRow.entry_type == EntryType.PAYMENT),
+            ).where(LedgerEntryRow.season_id == sid)
+        ).one()
+        assert (outcomes, refunds, payments) == ((200, 400), 1, 1)
 
 
 @pytest.mark.parametrize("scoped", [True, False])
 def test_settlement_waiting_for_a_payment_rejects_the_stale_cash(
     court: Court, scoped: bool
 ) -> None:
-    season = court.season()
-    sid, player_id = season["id"], season["member_ids"][0]
+    with court.seed() as seed:
+        season = seed.season()
+        sid, player_id = season.id, season.member_ids[0]
+
     cash = SeasonSettleRequest.model_validate(
         {"cash": [{"player_id": player_id, "amount": "500"}]}
     )
@@ -237,8 +160,10 @@ def test_settlement_waiting_for_a_payment_rejects_the_stale_cash(
 def test_unscoped_payment_during_settlement_waits_for_the_club_lock(
     court: Court, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    season = court.season()
-    sid, player_id = season["id"], season["member_ids"][0]
+    with court.seed() as seed:
+        season = seed.season()
+        sid, player_id = season.id, season.member_ids[0]
+
     cash = SeasonSettleRequest.model_validate(
         {"cash": [{"player_id": player_id, "amount": "500"}]}
     )
@@ -250,7 +175,7 @@ def test_unscoped_payment_during_settlement_waits_for_the_club_lock(
     def pause_after_read(db: Session, row: SeasonRow, selected: list[int]):
         dues = fee_dues(db, row, selected)
         assert dues[player_id][2] == Decimal("-500")
-        settlement_pid = db.scalar(text("SELECT pg_backend_pid()"))
+        settlement_pid = db.connection().connection.driver_connection.info.backend_pid
         balance_read.set()
         assert payment_ready.wait(10)
         assert settlement_pid != payment_pid
@@ -273,12 +198,18 @@ def test_unscoped_payment_during_settlement_waits_for_the_club_lock(
                 sid, cash, db, db.get_one(PlayerRow, court.organizer_id)
             )
 
+    def mark_lock(_conn: Any, _cursor: Any, statement: str, *_args: Any) -> None:
+        sql = " ".join(statement.split())
+        if "FROM clubs " in sql and "FOR NO KEY UPDATE" in sql:
+            payment_ready.set()
+
     def record():
         nonlocal payment_pid
         with get_session() as db:
             assert balance_read.wait(10)
-            payment_pid = db.scalar(text("SELECT pg_backend_pid()"))
-            payment_ready.set()
+            connection = db.connection()
+            payment_pid = connection.connection.driver_connection.info.backend_pid
+            event.listen(connection, "before_cursor_execute", mark_lock)
             return money.record_payment(
                 court.club_id,
                 player_id,
@@ -301,9 +232,10 @@ def test_unscoped_payment_during_settlement_waits_for_the_club_lock(
 
 
 def test_settlement_racing_with_an_uncovered_absence_is_refused(court: Court) -> None:
-    season = court.season()
-    sid = season["id"]
-    game_id = season["games"][0]["id"]
+    with court.seed() as seed:
+        season = seed.season()
+        sid = season.id
+        game_id = season.game_ids[0]
 
     def leave(db: Session, actor: PlayerRow) -> object:
         return attendance.record_absence(
@@ -326,23 +258,25 @@ def test_settlement_racing_with_an_uncovered_absence_is_refused(court: Court) ->
 def test_concurrent_signup_transition_applies_once(
     court: Court, transition: str
 ) -> None:
-    season = court.season()
-    game_id = season["games"][0]["id"]
-    first = court.signup(game_id, "Nimvo")
-    second = court.signup(game_id, "Tivra")
-    assert first["status"] == "confirmed"
-    assert second["status"] == "waitlisted"
+    with court.seed() as seed:
+        season = seed.season()
+        game_id = season.game_ids[0]
+        first, second = seed.signups(
+            season, [(game_id, "Nimvo", PLAYING), (game_id, "Tivra", QUEUED)]
+        )
+        assert first.status == PLAYING
+        assert second.status == QUEUED
 
     def cancel(db: Session, actor: PlayerRow) -> object:
-        return attendance.cancel_drop_in(first["id"], db, actor)
+        return attendance.cancel_drop_in(first.id, db, actor)
 
     def promote(db: Session, actor: PlayerRow) -> object:
         return attendance.promote_from_waitlist(
-            second["id"], WaitlistPromote(replacing_drop_in_id=first["id"]), db, actor
+            second.id, WaitlistPromote(replacing_drop_in_id=first.id), db, actor
         )
 
     def leave(db: Session, actor: PlayerRow) -> object:
-        return attendance.leave_waitlist(second["id"], db, actor)
+        return attendance.leave_waitlist(second.id, db, actor)
 
     winner, contender, expected = {
         "double_cancel": (cancel, cancel, 400),
@@ -352,15 +286,24 @@ def test_concurrent_signup_transition_applies_once(
     outcomes = _overlap(court, winner, contender, unlocked_gate="FOR UPDATE")
 
     with get_session() as db:
-        entries = db.query(LedgerEntryRow).filter(
-            LedgerEntryRow.season_id == season["id"]
-        )
-        on_court = db.get(DropInRow, second["id"])
+        refunds, charges = db.execute(
+            select(
+                func.count().filter(
+                    LedgerEntryRow.player_id == first.player_id,
+                    LedgerEntryRow.amount == 500,
+                ),
+                func.count().filter(
+                    LedgerEntryRow.player_id == second.player_id,
+                    LedgerEntryRow.amount == -500,
+                ),
+            ).where(LedgerEntryRow.season_id == season.id)
+        ).one()
+        on_court = db.get(DropInRow, second.id)
         assert on_court is not None
         assert (
             outcomes,
-            entries.filter_by(player_id=first["player_id"], amount=500).count(),
-            entries.filter_by(player_id=second["player_id"], amount=-500).count(),
+            refunds,
+            charges,
             on_court.cancelled_at is None,
         ) == ((200, expected), 1, 1, True)
 
@@ -368,17 +311,23 @@ def test_concurrent_signup_transition_applies_once(
 def test_concurrent_promotions_of_same_guest_only_replace_one_player(
     court: Court,
 ) -> None:
-    season = court.season(capacity=3)
-    game_id = season["games"][0]["id"]
-    first = court.signup(game_id, "Nimvo")
-    second = court.signup(game_id, "Tivra")
-    queued = court.signup(game_id, "Zerfo")
-    assert queued["status"] == "waitlisted"
+    with court.seed() as seed:
+        season = seed.season(capacity=3)
+        game_id = season.game_ids[0]
+        first, second, queued = seed.signups(
+            season,
+            [
+                (game_id, "Nimvo", PLAYING),
+                (game_id, "Tivra", PLAYING),
+                (game_id, "Zerfo", QUEUED),
+            ],
+        )
+        assert queued.status == QUEUED
 
     def promote(replacement_id: int) -> Operation:
         def run(db: Session, actor: PlayerRow) -> object:
             return attendance.promote_from_waitlist(
-                queued["id"],
+                queued.id,
                 WaitlistPromote(replacing_drop_in_id=replacement_id),
                 db,
                 actor,
@@ -387,24 +336,23 @@ def test_concurrent_promotions_of_same_guest_only_replace_one_player(
         return run
 
     outcomes = _overlap(
-        court, promote(first["id"]), promote(second["id"]), unlocked_gate="FOR UPDATE"
+        court, promote(first.id), promote(second.id), unlocked_gate="FOR UPDATE"
     )
 
     with get_session() as db:
-        still_playing = db.get(DropInRow, second["id"])
+        still_playing = db.get(DropInRow, second.id)
         assert still_playing is not None
-        charges = (
-            db.query(LedgerEntryRow).filter_by(player_id=queued["player_id"]).count()
-        )
+        charges = db.query(LedgerEntryRow).filter_by(player_id=queued.player_id).count()
         assert (outcomes, still_playing.status, charges) == ((200, 404), PLAYING, 1)
 
 
 def test_season_shrink_racing_with_last_slot_signup_preserves_capacity(
     court: Court,
 ) -> None:
-    season = court.season()
-    sid = season["id"]
-    game_id = season["games"][0]["id"]
+    with court.seed() as seed:
+        season = seed.season()
+        sid = season.id
+        game_id = season.game_ids[0]
 
     def signup(db: Session, actor: PlayerRow) -> object:
         return attendance.sign_up(
@@ -426,8 +374,9 @@ def test_season_shrink_racing_with_last_slot_signup_preserves_capacity(
 def test_concurrent_price_edits_on_distinct_games_both_change_season_total(
     court: Court,
 ) -> None:
-    season = court.season(two_games=True)
-    game1, game2 = (game["id"] for game in season["games"])
+    with court.seed() as seed:
+        season = seed.season(two_games=True)
+        game1, game2 = season.game_ids
 
     def edit_first(db: Session, actor: PlayerRow) -> object:
         return games.update_game(
@@ -444,6 +393,6 @@ def test_concurrent_price_edits_on_distinct_games_both_change_season_total(
     )
 
     with get_session() as db:
-        row = db.get(SeasonRow, season["id"])
+        row = db.get(SeasonRow, season.id)
         assert row is not None
         assert (outcomes, row.total_venue_cost) == ((200, 200), Decimal("1300"))
