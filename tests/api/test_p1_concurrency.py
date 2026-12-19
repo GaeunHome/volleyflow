@@ -175,7 +175,10 @@ def test_unscoped_payment_during_settlement_waits_for_the_club_lock(
     def pause_after_read(db: Session, row: SeasonRow, selected: list[int]):
         dues = fee_dues(db, row, selected)
         assert dues[player_id][2] == Decimal("-500")
-        settlement_pid = db.connection().connection.driver_connection.info.backend_pid
+        # The server's own answer, not the driver's: behind a connection
+        # pooler the driver holds the pooler's ID, which pg_blocking_pids
+        # does not know.
+        settlement_pid = db.scalar(text("SELECT pg_backend_pid()"))
         balance_read.set()
         assert payment_ready.wait(10)
         assert settlement_pid != payment_pid
@@ -207,9 +210,8 @@ def test_unscoped_payment_during_settlement_waits_for_the_club_lock(
         nonlocal payment_pid
         with get_session() as db:
             assert balance_read.wait(10)
-            connection = db.connection()
-            payment_pid = connection.connection.driver_connection.info.backend_pid
-            event.listen(connection, "before_cursor_execute", mark_lock)
+            payment_pid = db.scalar(text("SELECT pg_backend_pid()"))
+            event.listen(db.connection(), "before_cursor_execute", mark_lock)
             return money.record_payment(
                 court.club_id,
                 player_id,
