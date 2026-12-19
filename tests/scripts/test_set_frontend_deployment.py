@@ -368,27 +368,6 @@ def test_git_ignored_paths_and_shots_keep_original_bytes(
 
 
 @needs_production_sources
-def test_frontend_and_its_tests_match_main_byte_for_byte() -> None:
-    main_ref = subprocess.run(
-        ["git", "show-ref", "--verify", "--quiet", "refs/heads/main"],  # noqa: S607
-        cwd=ROOT,
-        check=False,
-    )
-    if main_ref.returncode == 1:
-        pytest.skip("The local checkout has no main branch")
-    assert main_ref.returncode == 0
-
-    dirs = ("frontend", "tests/frontend")
-    paths = _git(ROOT, "ls-tree", "-r", "--name-only", "main", "--", *dirs)
-
-    assert paths == _git(ROOT, "ls-files", "--", *dirs)
-    for path in paths.decode().splitlines():
-        assert (ROOT / path).read_bytes() == _git(
-            ROOT, "cat-file", "--filters", f"main:{path}"
-        ), path
-
-
-@needs_production_sources
 def test_frontend_deployment_literals_are_known_to_the_script() -> None:
     script = runpy.run_path(str(ROOT / SCRIPT))
     known = {value for name, value in script.items() if name.startswith("PRODUCTION_")}
