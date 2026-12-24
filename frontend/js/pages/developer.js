@@ -372,7 +372,7 @@ function openClub(clubId) {
 async function fillBlock(path, box, render) {
   try {
     const res = await apiFetch(`${API_BASE}${path}`, { headers: authHeader() });
-    if (!res.ok) throw new Error(res.statusText || String(res.status));
+    if (!res.ok) throw new Error(apiFailureMessage(res.status));
     render(await res.json());
   } catch (e) {
     box.innerHTML = `<div class="lrow static"><span class="lrow-k">暫時無法讀取</span><span class="state-pill warn">${escapeHtml(e.message || "錯誤")}</span></div>`;
@@ -454,7 +454,7 @@ async function fillBlock(path, box, render) {
       box.innerHTML = emptyStateHtml("尚未設定", "伺服器尚未設定開發者身分，暫時無法查看。");
       return;
     }
-    if (!res.ok) throw new Error(res.statusText);
+    if (!res.ok) throw new Error(apiFailureMessage(res.status));
     const data = await res.json();
     sub.textContent = `於 ${new Date().toLocaleString("zh-TW", { hour12: false })} 讀取`;
     kpis.innerHTML = kpisHtml(data);

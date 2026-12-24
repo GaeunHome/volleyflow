@@ -131,6 +131,16 @@ const KNOWN_MESSAGES = [
   "No game on 2026-12-25 in this season",
   // Cash aimed at somebody who isn't in the season being settled.
   "Player 42 is not a member of this season",
+  "LINE rejected this ID token",
+  "LINE's verify response had no sub claim",
+  "gender is required when signing up a new person",
+  "player_name cannot be blank",
+  "total_venue_cost must be a whole-dollar amount",
+  "ac_surcharge must be a whole-dollar amount",
+  "total_games must be positive",
+  "capacity must be positive",
+  "ac_surcharge cannot be negative",
+  "air conditioning and venue changes cost more than the whole venue bill — check ac_surcharge and venue_cost_deltas against total_venue_cost",
 ];
 
 // isChinese alone is not enough: the fallback is 「操作失敗（…）」, which
@@ -198,4 +208,91 @@ test("deleteJson exposes both the translated and the raw message", async () => {
 test("somebody picked from the list who has left the club is named, in Chinese", () => {
   const out = translateApiError("朋友丙 is no longer in this club");
   assert.equal(out, "「朋友丙」已經不在這個球隊了，請直接輸入名字報名");
+});
+
+test("a refused form reads as Chinese, not as an object", async () => {
+  const { postJson } = load();
+  globalThis.fetch = async () => ({
+    ok: false,
+    status: 422,
+    json: async () => ({
+      detail: [
+        { type: "value_error", loc: ["body"], msg: "Value error, player_name cannot be blank" },
+      ],
+    }),
+  });
+  await assert.rejects(postJson("http://api", "/drop-ins", {}), (err) => {
+    assert.equal(err.message, "名字不能空白");
+    assert.equal(err.status, 422);
+    return true;
+  });
+});
+
+test("a refused form with no known reason still reads as Chinese", () => {
+  const out = translateApiError([
+    {
+      type: "greater_than_equal",
+      loc: ["body", "capacity"],
+      msg: "Input should be greater than or equal to 1",
+    },
+  ]);
+  assert.equal(out, "送出的資料格式不正確，請檢查後再送出");
+});
+
+test("several known form reasons are each translated once", () => {
+  const out = translateApiError([
+    { msg: "Value error, player_name cannot be blank" },
+    { msg: "Value error, gender is required when signing up a new person" },
+    { msg: "Value error, player_name cannot be blank" },
+  ]);
+  assert.equal(out, "名字不能空白；新增的人需選擇性別");
+});
+
+for (const [write, call] of [
+  ["postJson", ({ postJson }) => postJson("http://api", "/drop-ins", {})],
+  ["deleteJson", ({ deleteJson }) => deleteJson("http://api", "/drop-ins/1")],
+  ["getJsonSWR", ({ getJsonSWR }) => getJsonSWR("http://api/seasons/1", () => {})],
+]) {
+  test(`${write} without a connection says so in Chinese`, async () => {
+    const page = load();
+    // Safari's wording, which is not Chrome's "Failed to fetch".
+    globalThis.fetch = async () => {
+      throw new TypeError("Load failed");
+    };
+    await assert.rejects(call(page), (err) => {
+      assert.equal(err.message, "無法連線，請確認網路後再試");
+      assert.equal(err.status, undefined);
+      return true;
+    });
+  });
+
+  test(`${write} after a server error reads as Chinese without a status text`, async () => {
+    const page = load();
+    // HTTP/2 has no status text, and a crash answers with plain text.
+    globalThis.fetch = async () => ({
+      ok: false,
+      status: 500,
+      statusText: "",
+      json: async () => {
+        throw new SyntaxError("Unexpected token I");
+      },
+    });
+    await assert.rejects(call(page), { message: "伺服器暫時無法回應，請稍後再試" });
+  });
+}
+
+test("a failed read gives the server's reason", async () => {
+  const { getJsonSWR } = load();
+  globalThis.fetch = async () => ({
+    ok: false,
+    status: 400,
+    statusText: "",
+    json: async () => ({ detail: "The previous season is not settled" }),
+  });
+  await assert.rejects(
+    getJsonSWR("http://api/seasons/1/fee-notice", () => {}),
+    {
+      message: "上一季結算後可發送繳費通知",
+    }
+  );
 });

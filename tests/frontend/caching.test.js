@@ -197,7 +197,7 @@ test("a failed club fetch reaches the page instead of vanishing", async () => {
       error = e;
     }
   );
-  assert.equal(error.message, "Failed to fetch");
+  assert.equal(error.message, "無法連線，請確認網路後再試");
 });
 
 test("a club list the caller already has is not fetched a second time", async () => {

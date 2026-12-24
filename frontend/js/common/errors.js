@@ -6,20 +6,53 @@ function accessDeniedMessage(status) {
   return status === 401 ? "登入已失效，請重新登入" : "您目前沒有權限檢視此頁面";
 }
 
+// For a request that never got an answer. The browser's own wording is
+// English, and differs from one browser to the next.
+const networkFailedMessage = "無法連線，請確認網路後再試";
+
+/** Why the server turned a request down, in Chinese. With no reason in
+ * the body the status decides: HTTP/2 sends no status text to show.
+ */
+function apiFailureMessage(status, detail) {
+  if (detail) return translateApiError(detail);
+  if (status >= 500) return "伺服器暫時無法回應，請稍後再試";
+  return `伺服器回應異常（${status}）`;
+}
+
+const _UNREADABLE_FORM = "送出的資料格式不正確，請檢查後再送出";
+
 /** Turns the API's English error detail into Chinese for the reader.
  *
  * Matched on fixed phrases rather than error codes, which the API does
  * not send. Anything unrecognised is still wrapped in a Chinese sentence
  * with the original reason attached. tests/api/test_error_catalogue.py
  * checks every refusal the API can raise has an entry.
+ *
+ * A request the API's schema refuses (422) carries a list of reasons
+ * instead of one sentence; each is translated, and a list with no known
+ * reason reads as one general sentence.
  */
 function translateApiError(detail) {
+  if (Array.isArray(detail)) return _translateFormErrors(detail);
+  if (detail !== null && typeof detail === "object") return _UNREADABLE_FORM;
   const text = String(detail == null ? "" : detail).trim();
+  return _matchApiError(text) ?? `操作失敗（${text}）`;
+}
+
+function _matchApiError(text) {
   for (const [pattern, translate] of _API_ERROR_PATTERNS) {
     const match = text.match(pattern);
     if (match) return translate(match);
   }
-  return `操作失敗（${text}）`;
+  return null;
+}
+
+function _translateFormErrors(items) {
+  const known = items
+    .map((item) => String(item?.msg ?? "").replace(/^Value error, /, ""))
+    .map(_matchApiError)
+    .filter((message) => message !== null);
+  return known.length > 0 ? [...new Set(known)].join("；") : _UNREADABLE_FORM;
 }
 
 const _API_ERROR_PATTERNS = [
@@ -35,6 +68,7 @@ const _API_ERROR_PATTERNS = [
   // Identity. Restarting the session has already been tried by the time
   // these show, so each says what to do next.
   [/^LINE rejected this ID token$/, () => "登入已過期，請關閉頁面後從 LINE 重新開啟"],
+  [/^LINE's verify response had no sub claim$/, () => "登入驗證失敗，請關閉頁面後從 LINE 重新開啟"],
   [/^Missing bearer token$/, () => "尚未登入，請從 LINE 開啟這個頁面"],
   [/^No player identified for this LINE account yet$/, () => "找不到你的帳號資料，請重新開啟頁面"],
   [/^Invite links aren't configured on this server$/, () => "邀請連結功能尚未設定，請聯絡開發者"],
@@ -180,6 +214,15 @@ const _API_ERROR_PATTERNS = [
     (m) => `${Number(m[1])}/${Number(m[2])} 尚有缺額，補齊後可結算`,
   ],
   [/^That would make the season's venue cost negative/, () => "這樣會讓場地費變成負的"],
+
+  // Form fields the API's schema refuses, and the pricing engine's own
+  // checks, which reach the reader through the routes that call it.
+  [/^gender is required when signing up a new person$/, () => "新增的人需選擇性別"],
+  [/^player_name cannot be blank$/, () => "名字不能空白"],
+  [/^(total_venue_cost|ac_surcharge) must be a whole-dollar amount$/, () => "金額需填寫整數元"],
+  [/^total_games must be positive$/, () => "本季至少需要一個場次"],
+  [/^capacity must be positive$/, () => "人數上限需大於 0"],
+  [/^ac_surcharge cannot be negative$/, () => "冷氣加價不可為負數"],
 
   // Not found.
   [/^No club with id \d+$/, () => "找不到這個球隊"],

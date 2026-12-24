@@ -727,7 +727,7 @@ async function sendFeeNotice(btn) {
     );
     loadLedger(currentSeason.id);
   } catch (e) {
-    toast(`傳送失敗：${translateApiError(e.message)}`);
+    toast(`傳送失敗：${e.message}`);
   }
 }
 

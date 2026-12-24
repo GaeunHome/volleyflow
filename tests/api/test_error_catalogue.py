@@ -18,11 +18,32 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-API = ROOT / "src" / "volleyflow" / "api"
+PACKAGE = ROOT / "src" / "volleyflow"
+API = PACKAGE / "api"
 CATALOGUE = ROOT / "tests" / "frontend" / "error_messages.test.js"
 
 # Messages no person can ever read, so no person needs them in Chinese.
-EXEMPT: set[str] = set()
+EXEMPT = {
+    # The routes build one delta per game themselves.
+    "venue_cost_deltas needs one entry per game",
+    # Local development only: a deployed server refuses the dev login.
+    "dev login needs a name after 'dev:'",
+}
+
+# Raise sites that hand over wording written somewhere else, and where
+# that wording is written. A schema's own refusal arrives as a 422
+# without any raise site here.
+PASSED_ON = {
+    ("_people.py", "str(e)"): "auth.py",
+    ("seasons.py", "str(e)"): "pricing.py",
+    ("season_settlement.py", "not_yet"): "_why_not_settleable",
+}
+WORDING_MODULES = [
+    API / "auth.py",
+    API / "schemas.py",
+    PACKAGE / "pricing.py",
+    PACKAGE / "settlement.py",
+]
 
 
 def _render(node: ast.AST) -> str | None:
@@ -55,9 +76,9 @@ def _render(node: ast.AST) -> str | None:
     return None
 
 
-def _raise_sites() -> set[str]:
-    """Every distinct message template the API can raise."""
-    found: set[str] = set()
+def _refusals() -> list[tuple[str, ast.expr]]:
+    """Every HTTPException detail in the API, with the file it is in."""
+    found = []
     for path in sorted(API.rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
@@ -70,12 +91,42 @@ def _raise_sites() -> set[str]:
             for keyword in node.keywords:
                 if keyword.arg == "detail":
                     detail = keyword.value
-            if detail is None:
-                continue
-            rendered = _render(detail)
-            if rendered is None:
-                continue
-            found.update(rendered.split("\n"))
+            if detail is not None:
+                found.append((path.name, detail))
+    return found
+
+
+def _raise_sites() -> set[str]:
+    """Every distinct message template the API can raise."""
+    rendered = (_render(detail) for _, detail in _refusals())
+    return {line for text in rendered if text is not None for line in text.split("\n")}
+
+
+def _passed_on_wording() -> set[str]:
+    """Every message the PASSED_ON raise sites and the schemas can carry."""
+    found: set[str] = set()
+    for path in WORDING_MODULES:
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if (
+                isinstance(node, ast.Raise)
+                and isinstance(node.exc, ast.Call)
+                and node.exc.args
+            ):
+                rendered = _render(node.exc.args[0])
+                assert rendered is not None, f"{path.name}:{node.lineno}"
+                found.update(rendered.split("\n"))
+
+    money = ast.parse((API / "routes" / "_money.py").read_text(encoding="utf-8"))
+    [reasons] = [
+        node
+        for node in ast.walk(money)
+        if isinstance(node, ast.FunctionDef) and node.name == "_why_not_settleable"
+    ]
+    for node in ast.walk(reasons):
+        if isinstance(node, ast.Return) and node.value is not None:
+            rendered = _render(node.value)
+            if rendered is not None:
+                found.update(rendered.split("\n"))
     return found
 
 
@@ -88,7 +139,7 @@ def _catalogued() -> list[str]:
 
 
 def test_every_api_refusal_has_an_example_in_the_frontend_catalogue() -> None:
-    templates = _raise_sites() - EXEMPT
+    templates = (_raise_sites() | _passed_on_wording()) - EXEMPT
     catalogued = _catalogued()
 
     missing = []
@@ -104,4 +155,17 @@ def test_every_api_refusal_has_an_example_in_the_frontend_catalogue() -> None:
     assert missing == [], (
         "these API messages have no example in error_messages.test.js, so "
         "nothing checks they reach the reader in Chinese"
+    )
+
+
+def test_every_refusal_worded_elsewhere_names_where_its_wording_comes_from() -> None:
+    unreadable = {
+        (filename, ast.unparse(detail))
+        for filename, detail in _refusals()
+        if _render(detail) is None
+    }
+
+    assert unreadable == set(PASSED_ON), (
+        "a raise site passes on wording this file cannot read: list it in "
+        "PASSED_ON and the module that words it in WORDING_MODULES"
     )

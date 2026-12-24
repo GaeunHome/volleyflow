@@ -59,7 +59,7 @@ async function readPageJson(path) {
     if (identityLapsed(response.status, body.detail)) {
       restartLineSession(response.status === 401);
     }
-    throw new Error(translateApiError(body.detail || response.statusText));
+    throw new Error(apiFailureMessage(response.status, body.detail));
   }
   return body;
 }

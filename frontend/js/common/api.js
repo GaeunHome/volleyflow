@@ -269,7 +269,7 @@ async function postJson(apiBase, path, body, method) {
   if (!res.ok) {
     const raw = data.detail || res.statusText;
     if (identityLapsed(res.status, raw)) restartLineSession(res.status === 401);
-    const error = new Error(translateApiError(raw));
+    const error = new Error(apiFailureMessage(res.status, data.detail));
     // Lets callers tell "no answer" from "answered no".
     error.status = res.status;
     // The untranslated detail, for callers that check for a specific
@@ -401,7 +401,12 @@ function clearProtectedView(status) {
 
 async function apiFetch(url, options) {
   requireCurrentAccess(options);
-  const response = await fetch(url, { ...options, cache: "no-store" });
+  let response;
+  try {
+    response = await fetch(url, { ...options, cache: "no-store" });
+  } catch (cause) {
+    throw new Error(networkFailedMessage, { cause });
+  }
   requireCurrentAccess(options);
   const method = options?.method ?? "GET";
   if (method.toUpperCase() === "GET" && (response.status === 401 || response.status === 403)) {
@@ -429,14 +434,12 @@ async function getJsonSWR(url, onData, options = { headers: authHeader() }, { fr
   try {
     const res = await apiFetch(url, options);
     if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
       // A lapsed identity restarts the session instead of hiding behind
       // the cache.
-      if (res.status === 401 || res.status === 404) {
-        const data = await res.json().catch(() => ({}));
-        if (identityLapsed(res.status, data.detail)) restartLineSession(res.status === 401);
-      }
+      if (identityLapsed(res.status, data.detail)) restartLineSession(res.status === 401);
       if (res.status === 401 || res.status === 403) throw accessError(res.status);
-      throw new Error(res.statusText);
+      throw new Error(apiFailureMessage(res.status, data.detail));
     }
     const fresh = await res.json();
     requireCurrentAccess(options);
@@ -521,7 +524,7 @@ async function deleteJson(apiBase, path) {
     const data = await res.json().catch(() => ({}));
     const raw = data.detail || res.statusText;
     if (identityLapsed(res.status, raw)) restartLineSession(res.status === 401);
-    const error = new Error(translateApiError(raw));
+    const error = new Error(apiFailureMessage(res.status, data.detail));
     error.status = res.status;
     error.rawMessage = raw;
     throw error;

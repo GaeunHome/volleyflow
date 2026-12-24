@@ -912,7 +912,7 @@ async function previewAcDates(seasonId, dates) {
     body: JSON.stringify({ dates }),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(translateApiError(data.detail || String(res.status)));
+  if (!res.ok) throw new Error(apiFailureMessage(res.status, data.detail));
   return data;
 }
 
