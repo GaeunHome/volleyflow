@@ -74,13 +74,21 @@ def call(
     return response.json() if response.content else None
 
 
-def join(club_id: int, name: str) -> None:
-    """Joins the way a real person does, with the club's invite link."""
+def ask_to_join(club_id: int, name: str) -> int:
+    """Asks the way a real person does, with the club's invite link, and
+    returns who is now waiting to be let in.
+    """
     token = call("GET", f"/clubs/{club_id}/invite", ORGANIZER)["token"]
     member = call("POST", f"/clubs/{club_id}/join", name, {"invite": token})
+    player_id: int = member["id"]
+    return player_id
+
+
+def join(club_id: int, name: str) -> None:
+    player_id = ask_to_join(club_id, name)
     call(
         "POST",
-        f"/clubs/{club_id}/members/{member['id']}/approve",
+        f"/clubs/{club_id}/members/{player_id}/approve",
         ORGANIZER,
         {"as_fixed": False},
     )
@@ -111,11 +119,18 @@ def main() -> int:
     print(f"signing in as {ORGANIZER}")
     sign_in(ORGANIZER)
 
-    # Start clean, removing only this script's own club.
+    # Start clean, removing only this script's own club. A finished run has
+    # payments in its books, which the API rightly never deletes.
     for club in call("GET", "/clubs", ORGANIZER):
         if club["name"] == CLUB_NAME:
             print(f"removing the previous {CLUB_NAME} (id {club['id']})")
-            call("DELETE", f"/clubs/{club['id']}", ORGANIZER)
+            try:
+                call("DELETE", f"/clubs/{club['id']}", ORGANIZER)
+            except SystemExit as refused:
+                raise SystemExit(
+                    f"{refused}\nRemove it from the database first:\n"
+                    f'uv run python scripts/tidy_dev_db.py --drop-club "{CLUB_NAME}"'
+                ) from None
 
     club = call("POST", "/clubs", ORGANIZER, {"name": CLUB_NAME})
     club_id = club["id"]
@@ -198,16 +213,15 @@ def main() -> int:
     print(f"{visitor} joined the club and signed up with a guest")
 
     # Two roster entries get a LINE-style identity of their own, so the ?as=
-    # links printed at the end work: sign in, join, then the organizer links
-    # the two, which also exercises that endpoint.
+    # links printed at the end work: they sign in and ask to join, and the
+    # organizer answers by linking the request to the name already there.
     for name in ("林書妤", "詠晴"):
-        identity = sign_in(name)
-        join(club_id, name)
+        sign_in(name)
         call(
             "POST",
             f"/clubs/{club_id}/players/{by_name[name]}/link",
             ORGANIZER,
-            {"line_player_id": identity["id"]},
+            {"line_player_id": ask_to_join(club_id, name)},
         )
     print("林書妤 and 詠晴 can sign in as themselves")
 

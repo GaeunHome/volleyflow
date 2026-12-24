@@ -74,18 +74,17 @@ function taipeiDateKey(now = new Date()) {
 }
 
 /** A stored timestamp as read in Taipei: 9/16 20:15. Times are stored as
- * naive UTC, so they are marked as UTC before converting.
+ * naive UTC, so they are marked as UTC before converting. Put together here
+ * rather than by toLocaleString, whose spacing and midnight (00 or 24)
+ * differ between browsers. Taipei is always eight hours ahead of UTC.
  */
 function stampTime(iso) {
   const stamped = /(Z|[+-]\d\d:\d\d)$/.test(iso) ? iso : `${iso}Z`;
-  return new Date(stamped).toLocaleString("zh-TW", {
-    timeZone: "Asia/Taipei",
-    month: "numeric",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
+  const taipei = new Date(Date.parse(stamped) + 8 * 60 * 60 * 1000);
+  const [hour, minute] = [taipei.getUTCHours(), taipei.getUTCMinutes()].map((n) =>
+    String(n).padStart(2, "0")
+  );
+  return `${taipei.getUTCMonth() + 1}/${taipei.getUTCDate()} ${hour}:${minute}`;
 }
 
 /** Weekday label + a relative 今天/明天/已結束 hint for one game date. */

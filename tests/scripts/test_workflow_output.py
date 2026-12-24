@@ -741,6 +741,7 @@ def test_docker_smoke_seed_only_reads_the_local_api() -> None:
     } <= {
         "API.startswith",
         "SystemExit",
+        "ask_to_join",
         "balances.get",
         "balances.get(by_name[name], {}).get",
         "call",
