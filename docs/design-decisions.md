@@ -18,6 +18,19 @@ few idle minutes and drops every open connection. The engine therefore
 uses `pool_pre_ping`, so the first request after a quiet spell gets a
 fresh connection instead of a dead one.
 
+**The demo runs the real backend in the visitor's browser.** The app
+sits behind LINE sign-in and a club's approval, so nobody else could see
+it work. A hosted demo would need a second server and database on tiers
+already in use, and a mock would need its own copy of the billing rules,
+which would drift. Instead `scripts/build_demo.py` packs the same pages
+and the same `src/volleyflow` for Pyodide, with SQLite as the database and
+requests handed to the FastAPI app directly. The pages are lent a sign-in
+and storage of their own, so the demo touches neither LINE, the real API,
+nor what the published app has stored in the same browser. The trade-offs:
+several seconds and some megabytes before it starts, and Python and
+library versions chosen by Pyodide, which is why a workflow opens it in
+real browsers.
+
 ## Money
 
 **Costs are split by capacity, not by headcount.** A member's season fee

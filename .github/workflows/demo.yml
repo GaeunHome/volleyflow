@@ -1,0 +1,51 @@
+name: Demo
+
+# Opens the public demo in real browsers. Its Python comes from Pyodide,
+# with its own versions of FastAPI and SQLAlchemy, so backend code that
+# passes every other test can still fail to start there. WebKit is Safari's
+# engine, the nearest thing here to an iPhone.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "demo/**"
+      - "frontend/**"
+      - "src/**"
+      - scripts/build_demo.py
+      - scripts/seed_dev.py
+      - tests/visual/demo.js
+      - .github/workflows/demo.yml
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  browsers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Build
+        run: python3 scripts/build_demo.py build/demo
+
+      - name: Install the browsers
+        run: |
+          npm install --no-save --no-audit --no-fund playwright@1.63.0
+          npx playwright install --with-deps chromium webkit
+
+      - name: Serve
+        run: python3 -m http.server 5600 --directory build/demo > /dev/null 2>&1 &
+
+      - name: Chromium
+        run: node tests/visual/demo.js
+
+      - name: WebKit
+        if: ${{ !cancelled() }}
+        run: node tests/visual/demo.js
+        env:
+          BROWSER: webkit

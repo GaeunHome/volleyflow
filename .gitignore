@@ -26,5 +26,8 @@ desktop.ini
 tests/visual/shots/
 tests/visual/node_modules/
 
+# scripts/build_demo.py's output.
+build/
+
 # scripts/backup_db.py's output — real names and money, never committed.
 backups/

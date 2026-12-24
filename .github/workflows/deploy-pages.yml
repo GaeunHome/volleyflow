@@ -5,6 +5,11 @@ on:
     branches: [main]
     paths:
       - "frontend/**"
+      # What the demo is built from besides the pages.
+      - "demo/**"
+      - "src/**"
+      - scripts/build_demo.py
+      - scripts/seed_dev.py
   workflow_dispatch: {}
 
 permissions:
@@ -45,6 +50,13 @@ jobs:
           # compares the two and reloads once when they disagree.
           sed -i '/<head>/a <meta name="vf-build" content="'"$sha"'">' *.html
           grep -o '\(js\|css\)/[^"]*?v=[0-9a-f]*' member.html | sort -u
+
+      # The demo is these stamped pages and the backend's source, put
+      # together to run in a browser. One that cannot be built must not hold
+      # the app itself back; CI's own tests fail for it.
+      - name: Build the demo
+        continue-on-error: true
+        run: python3 scripts/build_demo.py "$RUNNER_TEMP/demo" && mv "$RUNNER_TEMP/demo" frontend/demo
 
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:

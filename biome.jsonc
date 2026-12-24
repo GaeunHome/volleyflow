@@ -4,6 +4,8 @@
     "includes": [
       "frontend/js/**/*.js",
       "frontend/css/**/*.css",
+      "demo/*.js",
+      "demo/*.css",
       "tests/frontend/**/*.js",
       "tests/visual/*.js"
     ]

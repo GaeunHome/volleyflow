@@ -10,7 +10,7 @@ for development, see [development.md](development.md) or
 |---|---|---|
 | API | Any container host; the repo targets [Render](https://render.com) | 750 instance hours a month per workspace; sleeps after 15 idle minutes |
 | Database | Postgres; the repo uses [Neon](https://neon.tech) | Compute suspends when idle; point-in-time restore reaches only hours back |
-| Pages | GitHub Pages, from `frontend/` | — |
+| Pages | GitHub Pages, from `frontend/`, with the demo under `/demo/` | — |
 | Sign-in | A LINE Login channel with three LIFF apps | — |
 | Notices | A LINE Messaging API channel (an Official Account) | 200 pushes a month |
 | CI, migrations, schedules | GitHub Actions | — |
@@ -78,7 +78,7 @@ Repository secrets:
 | `LINE_CHANNEL_ACCESS_TOKEN` | the scheduled notices |
 
 Then **Settings > Pages > Source: GitHub Actions**; `deploy-pages.yml`
-publishes `frontend/` whenever it changes.
+publishes `frontend/` and the demo whenever either changes.
 
 ## 5. Fork deployment checklist
 

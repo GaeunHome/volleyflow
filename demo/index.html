@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VolleyFlow 試用版</title>
+<meta name="description" content="每週排球活動的報名、候補與帳務。試用版使用虛構資料，無須登入。">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏐</text></svg>">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Outfit:wght@600;700;800&display=swap">
+<link rel="stylesheet" href="app/css/shared.css">
+<link rel="stylesheet" href="demo.css">
+</head>
+<body>
+<main class="stage">
+  <section class="about">
+    <h1>VolleyFlow <span>試用版</span></h1>
+    <p class="lead">每週排球活動的報名、候補與帳務。</p>
+
+    <div class="who" role="group" aria-label="身分">
+      <button type="button" data-person="member" aria-pressed="true" disabled>成員<small>林書妤</small></button>
+      <button type="button" data-person="organizer" aria-pressed="false" disabled>管理員<small>周恆</small></button>
+    </div>
+
+    <div class="try">
+      <h2>可嘗試的操作</h2>
+      <ul data-tips="member">
+        <li>對下一場請假，並指定代打</li>
+        <li>取消請假，恢復出席</li>
+        <li>查看本季的應繳金額與明細</li>
+      </ul>
+      <ul data-tips="organizer" hidden>
+        <li>將成員設為請假，查看候補的遞補結果</li>
+        <li>切換本場冷氣，查看每人費用的調整</li>
+        <li>於帳務記錄一筆收款</li>
+      </ul>
+    </div>
+
+    <p class="note">球隊、人名與金額皆為虛構，重新整理後還原。</p>
+    <button type="button" class="again" id="reset" disabled>還原初始資料</button>
+    <p class="note tech">後端與正式環境為同一份程式（FastAPI），以 Pyodide 在瀏覽器內執行，不會連線至正式資料。<a href="https://github.com/marksu1104/volleyflow" target="_blank" rel="noopener">原始碼</a></p>
+  </section>
+
+  <section class="phone" aria-label="應用程式畫面">
+    <div class="starting" id="starting" role="status">
+      <div class="spinner" aria-hidden="true"></div>
+      <h2 id="starting-title">正在準備試用環境</h2>
+      <ol>
+        <li data-stage="python">載入執行環境</li>
+        <li data-stage="backend">啟動後端程式</li>
+        <li data-stage="club">建立示範球隊</li>
+      </ol>
+      <p id="starting-note">首次開啟約需十餘秒。</p>
+      <button type="button" id="retry" hidden>重新載入</button>
+    </div>
+    <iframe id="screen" title="VolleyFlow" hidden></iframe>
+  </section>
+</main>
+<script src="demo.js"></script>
+</body>
+</html>

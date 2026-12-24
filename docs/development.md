@@ -62,7 +62,7 @@ The database starts empty, so the app opens on "no club yet".
 uv run python scripts/seed_dev.py
 ```
 
-This builds a full season through the HTTP API: a roster of 18, 13
+This builds a full season through the HTTP API: a roster of 18, 12
 games, leave with and without a substitute, a guest somebody brought, a
 night whose air-conditioning forecast was wrong, and members who have
 paid, part paid and overpaid. It goes through the API rather than
@@ -79,6 +79,21 @@ uv run python scripts/tidy_dev_db.py --yes    # delete them
 
 It removes only a player in no club with nothing pointing at them, and
 needs `VOLLEYFLOW_DEV_LOGIN=1` before it deletes anything.
+
+## The public demo
+
+`demo/` holds what surrounds the app in the demo; everything else is built
+from `frontend/` and `src/volleyflow`.
+
+```bash
+uv run python scripts/build_demo.py build/demo
+uv run python -m http.server 5600 --directory build/demo
+node tests/visual/demo.js        # with Playwright installed; see tests/visual
+```
+
+Then open <http://localhost:5600>. It needs the internet, for Pyodide, and
+no database or API. `demo/server.py` fills it with `scripts/seed_dev.py`,
+so a change to the sample data changes both.
 
 ## Signing in without LINE
 

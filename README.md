@@ -9,6 +9,10 @@ Signup, waitlist and billing for weekly volleyball games, run inside
 LINE. Members take leave, bring a friend or join the queue from their
 phone; the organizer runs the roster and the money from the same app.
 
+**[Try it in your browser](https://marksu1104.github.io/volleyflow/demo/)**:
+no sign-in, a made-up club, and both sides of the app. The interface is in
+Traditional Chinese.
+
 A real club used to do all of this in a LINE group chat and from memory.
 That stops working once a member's absence, the drop-in who fills the
 slot, and nights that cost more because the air conditioning ran all
@@ -109,6 +113,9 @@ lives in Postgres. The billing engine (`pricing.py`, `settlement.py`,
   lint rule that fails the build.
 - **The club is the tenant boundary.** Every route checks membership,
   and a test sends every route at another club's data to prove it.
+- **The demo is the app, not a copy of it.** The same Python backend runs
+  inside the visitor's browser on Pyodide and SQLite, so the demo needs no
+  server and has no second set of rules to keep in step.
 - **Production is migrated by CI before each deploy**, and a hand-run
   restore drill proves the backups can actually be restored.
 
@@ -158,14 +165,15 @@ down.
 ## Testing
 
 ```bash
-uv run pytest                          # backend: about 680 tests
-node --test tests/frontend/*.test.js   # frontend logic: about 340 tests
+uv run pytest                          # backend: about 950 tests
+node --test tests/frontend/*.test.js   # frontend logic: about 400 tests
 ```
 
 CI also runs ruff, Biome, mypy, import-linter, the tests that need a real
 Postgres, and a check that the billing modules keep 100% line coverage.
-Another workflow builds the Docker image and starts the whole app with it.
-Browser checks with Playwright are run by hand; see
+Other workflows build the Docker image and start the whole app with it, and
+open the demo in Chromium and in Safari's engine. The remaining browser
+checks with Playwright are run by hand; see
 [tests/visual/README.md](tests/visual/README.md).
 
 ## Project structure
@@ -183,6 +191,7 @@ Browser checks with Playwright are run by hand; see
 │   ├── js/common/      shared scripts: API, formatting, the game sheet
 │   ├── js/pages/       each page's own script
 │   └── css/
+├── demo/               the public demo: the app and its API in one browser tab
 ├── alembic/            database migrations
 ├── scripts/            local development, backup and restore
 ├── tests/              pytest, frontend unit tests, browser checks
@@ -196,9 +205,8 @@ Browser checks with Playwright are run by hand; see
 
 Pushing to `main` runs CI, which applies any pending migrations to
 production and then triggers the Render deploy, in that order. The
-frontend deploys to GitHub Pages when anything under `frontend/`
-changes. To run your own, on free tiers, see
-[docs/deploy.md](docs/deploy.md).
+frontend and the demo deploy to GitHub Pages when either changes. To run
+your own, on free tiers, see [docs/deploy.md](docs/deploy.md).
 
 ## License
 

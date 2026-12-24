@@ -31,15 +31,17 @@ right" from "the page is right".
 | `organizerday.js` | 待辦 → 核准 → 指定代打 → 收季費 → 復原收款 | after changing the overview, approvals or payments |
 | `clubpicker.js` | which club a member is shown when the device remembers none, or one from the menu, and that 我的帳務 follows the chosen club | after changing club selection |
 | `gameprice.js` | pricing one night at a different venue, through the game sheet | after changing per-game pricing |
+| `demo.js` | the public demo starts, both people can use it, and it reaches nothing it should not | after changing `demo/` or its build |
 | `loadtime.js` | how long each page takes to show real content, cold and warm | after changing what a page loads |
 
 All of them need a Chromium; they use the Edge already installed on Windows.
-Every one but `check.js` also needs both local servers up
+Every one but `check.js` and `demo.js` also needs both local servers up
 and seed data, and they press destructive controls — point them only at a
 local server and re-run `scripts/seed_dev.py` afterwards.
 
-None are in CI: a headless browser download on every push costs more than
-it catches at this size.
+Only `demo.js` is in CI (`demo.yml`), because its backend runs on library
+versions nothing else tests. For the others a headless browser download on
+every push costs more than it catches at this size.
 
 ## README screenshots
 
