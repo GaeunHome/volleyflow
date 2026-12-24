@@ -107,17 +107,33 @@ function makeSelect() {
   };
 }
 
+function setStorage(name, get) {
+  Object.defineProperty(globalThis, name, { configurable: true, get });
+}
+
+/** Makes both stores behave as they do when the browser refuses a site
+ * its storage: merely naming one throws. The next load() undoes it. */
+function blockStorage() {
+  for (const name of ["localStorage", "sessionStorage"]) {
+    setStorage(name, () => {
+      throw new Error("SecurityError: access is denied for this document");
+    });
+  }
+}
+
 /** Installs the browser globals the frontend expects, and returns the
  * knobs a test needs to drive them. */
 function installGlobals() {
   const elements = {};
-  globalThis.localStorage = makeStore();
-  globalThis.sessionStorage = makeStore();
+  const local = makeStore();
+  setStorage("localStorage", () => local);
+  const session = makeStore();
+  setStorage("sessionStorage", () => session);
 
   // Object.keys(localStorage) has to see the stored keys, because
   // clearResponseCache walks them.
   const realKeys = Object.keys;
-  Object.keys = (o) => (o === globalThis.localStorage ? realKeys(o._d) : realKeys(o));
+  Object.keys = (o) => (o === local ? realKeys(o._d) : realKeys(o));
 
   globalThis.document = {
     getElementById: (id) => (elements[id] = elements[id] || makeElement()),
@@ -169,6 +185,7 @@ function pageScript(page) {
  * exactly what a browser would. */
 function load(page, options = {}) {
   const knobs = installGlobals();
+  if (options.blockStorage) blockStorage();
   // A page reads its query string while its script is being evaluated
   // (member.html takes ?invite= that way), so it has to be in place
   // before the script runs, not set afterwards.
@@ -194,6 +211,7 @@ async function loadSignedIn() {
 }
 
 module.exports = {
+  blockStorage,
   load,
   loadSignedIn,
   pageScript,

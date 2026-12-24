@@ -26,7 +26,7 @@ const page = load("profile.html");
 const { clubRowHtml } = page;
 
 test("profile refreshes identity before editing the player row", () => {
-  assert.match(pageScript("profile.html"), /sessionStorage\.removeItem\("vf_identity"\)/);
+  assert.match(pageScript("profile.html"), /forgetIdentity\(\);[\s\S]*?initLiffIdentity\(/);
 });
 
 const club = (over) => ({ id: 1, name: "晴光館", role: "member", ...over });

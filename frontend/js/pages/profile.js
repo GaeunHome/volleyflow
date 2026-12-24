@@ -8,7 +8,7 @@ let me = null;
   // This page edits the player itself, so it re-identifies on entry
   // rather than trusting the cached identity, which may point at a row
   // merged away since.
-  sessionStorage.removeItem("vf_identity");
+  forgetIdentity();
   // Signing in is the slowest step; show that it is loading.
   showPageLoading(document.getElementById("boot"));
   const identified = await initLiffIdentity(API_BASE, LIFF_ID);
@@ -92,7 +92,7 @@ async function saveName() {
   try {
     const updated = await postJson(API_BASE, `/players/${me.id}/name`, { name }, "PUT");
     // The cached identity holds the old name.
-    sessionStorage.removeItem("vf_identity");
+    forgetIdentity();
     me.name = updated.name;
     renderProfile();
     document.getElementById("name-edit").hidden = true;
@@ -116,7 +116,7 @@ document.getElementById("gender-pick").addEventListener("click", async (e) => {
       { gender: btn.dataset.gender },
       "PUT"
     );
-    sessionStorage.removeItem("vf_identity");
+    forgetIdentity();
     me.gender = updated.gender;
     renderProfile();
   } catch (e) {

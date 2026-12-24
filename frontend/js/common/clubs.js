@@ -154,21 +154,58 @@ const OFFICIAL_ACCOUNT_URL = "https://line.me/R/ti/p/@363bopii";
  * localStorage keeps the default for a new tab.
  */
 function rememberedId(key) {
-  const thisTab = sessionStorage.getItem(key);
+  const thisTab = rememberedThisVisit(key);
   if (thisTab !== null) return thisTab;
-  const lastUsed = localStorage.getItem(key);
-  if (lastUsed !== null) sessionStorage.setItem(key, lastUsed);
+  let lastUsed = null;
+  try {
+    lastUsed = localStorage.getItem(key);
+  } catch (e) {
+    // Storage blocked: there is no default to open on.
+  }
+  if (lastUsed !== null) rememberThisVisit(key, lastUsed);
   return lastUsed;
 }
 
 function rememberId(key, value) {
-  sessionStorage.setItem(key, value);
-  localStorage.setItem(key, value);
+  rememberThisVisit(key, value);
+  try {
+    localStorage.setItem(key, value);
+  } catch (e) {
+    // Storage blocked or full: a new tab opens on the first club.
+  }
 }
 
 function forgetId(key) {
-  sessionStorage.removeItem(key);
-  localStorage.removeItem(key);
+  _unstored.delete(key);
+  try {
+    sessionStorage.removeItem(key);
+    localStorage.removeItem(key);
+  } catch (e) {
+    // Storage blocked: nothing was kept.
+  }
+}
+
+/** Choices the browser refused to store (site data blocked, or no room),
+ * kept so they still hold until this page is left.
+ */
+const _unstored = new Map();
+
+function rememberedThisVisit(key) {
+  if (_unstored.has(key)) return _unstored.get(key);
+  try {
+    return sessionStorage.getItem(key);
+  } catch (e) {
+    return null;
+  }
+}
+
+function rememberThisVisit(key, value) {
+  try {
+    sessionStorage.setItem(key, value);
+    _unstored.delete(key);
+  } catch (e) {
+    _unstored.set(key, String(value));
+  }
 }
 
 function currentClubId() {
@@ -332,7 +369,7 @@ async function initClubAndSeasonPickers(
       // defaultSeasonId. Only sessionStorage remembers a choice, so
       // tomorrow opens on the current season while moving between pages
       // keeps the one being worked on.
-      const remembered = sessionStorage.getItem(seasonStorageKey);
+      const remembered = rememberedThisVisit(seasonStorageKey);
       if (remembered && seasons.some((s) => String(s.id) === remembered)) {
         seasonEl.value = remembered;
       } else {
@@ -341,8 +378,7 @@ async function initClubAndSeasonPickers(
 
       // Assigned rather than added: loadSeasons runs on every club change.
       seasonEl.onchange = () => {
-        // sessionStorage only: a choice lasts this visit.
-        sessionStorage.setItem(seasonStorageKey, seasonEl.value);
+        rememberThisVisit(seasonStorageKey, seasonEl.value);
         onSeasonChange(seasonEl.value);
         flashSeasonContent();
       };

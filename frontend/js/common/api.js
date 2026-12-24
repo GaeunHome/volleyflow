@@ -60,6 +60,17 @@ function lineTokenIsFresh(nowMs) {
   }
 }
 
+/** Drops the cached player row, so the next page asks the server who this
+ * is.
+ */
+function forgetIdentity() {
+  try {
+    sessionStorage.removeItem("vf_identity");
+  } catch (e) {
+    // Storage blocked: nothing was cached.
+  }
+}
+
 const _RESTART_KEY = "vf_line_restart_at";
 const _RESTART_COOLDOWN_MS = 3 * 60 * 1000;
 
@@ -81,10 +92,10 @@ function restartLineSession(signOut = true) {
   if (Date.now() - last < _RESTART_COOLDOWN_MS) return false;
   try {
     sessionStorage.setItem(_RESTART_KEY, String(Date.now()));
-    sessionStorage.removeItem("vf_identity");
   } catch (e) {
-    // Nothing to clear.
+    // No storage: the reload is not counted.
   }
+  forgetIdentity();
   toast("登入已過期，正在重新登入…");
   if (signOut) {
     try {
@@ -380,11 +391,7 @@ function clearProtectedView(status) {
   _accessRefusal = status;
   _verifiedIdentity = null;
   clearResponseCache();
-  try {
-    sessionStorage.removeItem("vf_identity");
-  } catch (e) {
-    // Storage may be unavailable.
-  }
+  forgetIdentity();
   const notice = document.createElement("section");
   notice.id = "vf-access-denied";
   notice.setAttribute("role", "alert");
