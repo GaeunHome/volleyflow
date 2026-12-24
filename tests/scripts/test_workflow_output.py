@@ -5,6 +5,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -85,12 +86,20 @@ def test_backup_upload_requires_success_and_targets_only_ciphertext() -> None:
         for step in steps
         if step is not encrypt
     )
-    for step in steps:
-        if "uses" in step:
-            assert re.fullmatch(r"[^@]+@[a-f0-9]{40}", step["uses"])
-            assert re.search(
-                rf"{re.escape(step['uses'])} # v\d+\.\d+\.\d+$", source, re.M
-            )
+
+
+@pytest.mark.parametrize(
+    "workflow", sorted(WORKFLOWS.glob("*.yml")), ids=lambda p: p.stem
+)
+def test_every_action_is_pinned_to_a_commit_with_its_version_noted(
+    workflow: Path,
+) -> None:
+    # A tag can be moved to other code; a commit cannot. These steps run
+    # beside the production credentials.
+    used = re.findall(r"uses: *(.+)$", workflow.read_text(encoding="utf-8"), re.M)
+
+    for action in used:
+        assert re.fullmatch(r"[^@ ]+@[a-f0-9]{40} # v\d+\.\d+\.\d+", action), action
 
 
 @pytest.mark.parametrize("checksum_status", [0, 1])
@@ -614,7 +623,7 @@ def test_docker_smoke_inputs_stay_synthetic_and_secret_free() -> None:
     assert job["runs-on"] == "ubuntu-latest"
     checkout, *steps = job["steps"]
     assert checkout == {
-        "uses": "actions/checkout@v4",
+        "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
         "with": {"persist-credentials": False},
     }
     assert all(set(step) <= {"name", "if", "run"} for step in steps)
@@ -784,8 +793,8 @@ def test_failed_docker_smoke_keeps_the_synthetic_exception_traceback(
 
 def test_only_the_listed_steps_hold_the_production_owner_credential() -> None:
     # Reading production needs only the read-only backup login. The owner
-    # credential is for the migration and for the two jobs that record
-    # which notices they sent; any other step asking for it fails here.
+    # credential is for the migration and for the job that records which
+    # notices it sent; any other step asking for it fails here.
     holders = sorted(
         (path.stem, name)
         for path in WORKFLOWS.glob("*.yml")
@@ -800,6 +809,33 @@ def test_only_the_listed_steps_hold_the_production_owner_credential() -> None:
     assert holders == [
         ("ci", "Migrate production"),
         ("deadline-notices", "Send deadline notices"),
-        ("reminders", "Send join request digests"),
     ]
     assert mentions == len(holders)
+
+
+def test_deploy_names_the_commit_that_was_tested() -> None:
+    fake_curl = """
+RENDER_DEPLOY_HOOK_URL='https://deploy.invalid/hook?key=fictional'
+GITHUB_SHA=0123456789abcdef0123456789abcdef01234567
+curl() { printf '%s\\n' "$@" > requested; }
+"""
+    with tempfile.TemporaryDirectory() as folder:
+        result = _run_block(
+            _steps("ci")["Deploy to Render"]["run"], fake_curl, cwd=Path(folder)
+        )
+        requested = (Path(folder) / "requested").read_text(encoding="utf-8")
+
+    assert result.returncode == 0, result.stderr
+    assert requested.splitlines()[-1] == (
+        "https://deploy.invalid/hook?key=fictional"
+        "&ref=0123456789abcdef0123456789abcdef01234567"
+    )
+
+
+def test_ci_runs_on_a_branch_wait_for_each_other_and_are_never_cut_short() -> None:
+    workflow = yaml.safe_load((WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))
+
+    assert workflow["concurrency"] == {
+        "group": "ci-${{ github.ref }}",
+        "cancel-in-progress": False,
+    }

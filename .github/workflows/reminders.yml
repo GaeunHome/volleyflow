@@ -7,14 +7,17 @@ on:
     - cron: "0 1 * * *"
   workflow_dispatch: {}
 
+permissions:
+  contents: read
+
 jobs:
   remind:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
         with:
           enable-cache: true
 
@@ -22,7 +25,8 @@ jobs:
         run: uv sync --locked
 
       - name: Send join request digests
-        # PRODUCTION_DATABASE_URL: the DATABASE_URL secret is the Neon dev branch.
+        # The digest only reads, so it signs in to production with the read-only
+        # backup login. The DATABASE_URL secret is the Neon dev branch.
         run: |
           status=0
           output=$(uv run python -m volleyflow.notify.reminders 2>/dev/null) || status=$?
@@ -35,7 +39,7 @@ jobs:
           fi
           exit "$status"
         env:
-          DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
+          DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
           LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
           VOLLEYFLOW_APP_URL: ${{ vars.VOLLEYFLOW_APP_URL }}
           # Nothing is sent to a group, and each notice goes to the organizers of

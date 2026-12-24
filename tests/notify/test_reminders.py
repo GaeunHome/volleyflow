@@ -18,6 +18,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from tests.api.conftest import client as _client
@@ -28,6 +29,9 @@ from tests.api.factories import (
     join_club,
     start_season,
 )
+from tests.api.postgres_fixtures import Court
+from tests.api.postgres_fixtures import court as court
+from volleyflow.db.engine import get_engine
 from volleyflow.db.models import (
     AbsenceRow,
     ClubMemberRow,
@@ -457,6 +461,39 @@ def test_people_waiting_to_join_are_one_message_to_the_organizer(
     assert user_id == "Uorganizer"
     assert "晴光館" in text
     assert "待核准：2 人\n新人一\n新人二\n" in text, "who, one name a line"
+
+
+@pytest.mark.postgres
+def test_the_join_digest_runs_on_a_login_that_can_only_read(
+    court: Court, sent_messages: SentMessages
+) -> None:
+    # The scheduled job signs in to production with the read-only backup
+    # login, which can neither write nor lock a row.
+    with court.seed() as seed:
+        organizer = seed.db.get(PlayerRow, court.organizer_id)
+        assert organizer is not None
+        organizer_line_id = organizer.line_user_id
+        waiting = PlayerRow(name="新人")
+        seed.db.add(waiting)
+        seed.db.flush()
+        court.seeded_player_ids.add(waiting.id)
+        seed.db.add(
+            ClubMemberRow(
+                club_id=court.club_id,
+                player_id=waiting.id,
+                role="member",
+                joined_at=datetime.now(),
+                status="pending",
+            )
+        )
+
+    with Session(get_engine()) as session:
+        session.execute(text("SET TRANSACTION READ ONLY"))
+        reminders.send_join_request_digests(session)
+
+    ours = [body for user_id, body in sent_messages if user_id == organizer_line_id]
+    assert len(ours) == 1
+    assert "待核准：1 人\n新人\n" in ours[0]
 
 
 def test_a_long_waiting_list_names_the_first_eight_and_counts_the_rest(

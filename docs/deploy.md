@@ -58,8 +58,9 @@ Any other container host works the same way: run the image with those
 variables and a `PORT`.
 
 Render does not deploy on push. CI migrates the database first and then
-calls the service's **deploy hook**, so a release never runs against a
-schema it does not know.
+calls the service's **deploy hook** with the commit it tested, so a release
+never runs against a schema it does not know, and a commit whose checks
+have not passed is never deployed.
 
 ## 4. GitHub
 
@@ -68,7 +69,8 @@ Repository secrets:
 | Secret | Used by |
 |---|---|
 | `DATABASE_URL` | CI's Postgres tests, against the development database |
-| `PRODUCTION_DATABASE_URL` | CI's production migration, the scheduled notices, the restore drill |
+| `PRODUCTION_DATABASE_URL` | CI's production migration, the deadline notices |
+| `BACKUP_DATABASE_URL` | a read-only login to production ([how to create it](development.md#set-up-the-read-only-backup-login)): the backup, the restore drill, the daily join request digest |
 | `RENDER_DEPLOY_HOOK_URL` | CI, after migrating |
 | `LINE_CHANNEL_ACCESS_TOKEN` | the scheduled notices |
 
