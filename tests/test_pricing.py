@@ -2,7 +2,13 @@ from decimal import Decimal
 
 import pytest
 
-from volleyflow.pricing import member_season_fee, share_per_game, shares_by_game
+from volleyflow.pricing import (
+    PricingError,
+    ac_extra_by_game,
+    member_season_fee,
+    share_per_game,
+    shares_by_game,
+)
 
 
 def test_share_per_game_divides_evenly_when_the_split_is_clean():
@@ -183,3 +189,48 @@ def test_one_delta_per_game_or_none_at_all() -> None:
     # the wrong nights, so it is refused rather than padded.
     with pytest.raises(ValueError, match="one entry per game"):
         shares_by_game(Decimal("1000"), [False, False], 5, Decimal("0"), [Decimal("0")])
+
+
+def test_what_the_air_conditioning_adds_is_the_move_in_the_rounded_share() -> None:
+    # 10100 over 10 games is 1010 a night: 57 each without the AC, 76 with
+    # it. 350 over 18 people alone would round up to 20.
+    extras = ac_extra_by_game(Decimal("10100"), [False] * 10, 18, Decimal("350"))
+
+    assert extras == [Decimal("19")] * 10
+
+
+def test_what_the_air_conditioning_adds_is_what_switching_the_night_moves() -> None:
+    total, surcharge = Decimal("46800"), Decimal("450")
+    nights = [True] * 6 + [False] * 6
+    deltas = [Decimal("0")] * 11 + [Decimal("900")]
+    extras = ac_extra_by_game(total, nights, 18, surcharge, deltas)
+    before = shares_by_game(total, nights, 18, surcharge, deltas)
+
+    for i, on in enumerate(nights):
+        switched = [*nights[:i], not on, *nights[i + 1 :]]
+        moved = total + (-surcharge if on else surcharge)
+        after = shares_by_game(moved, switched, 18, surcharge, deltas)
+
+        assert after[i] - before[i] == (-extras[i] if on else extras[i])
+        assert after[:i] + after[i + 1 :] == before[:i] + before[i + 1 :]
+
+
+def test_a_night_only_the_air_conditioning_makes_dear_can_still_be_read() -> None:
+    # A cooled night at a court so cheap that, without the AC, it would
+    # come to less than nothing: its price stands, and so does the season.
+    extras = ac_extra_by_game(
+        Decimal("1000"), [True, False], 5, Decimal("600"), [Decimal("-500"), Decimal(0)]
+    )
+
+    assert extras == [Decimal("120"), Decimal("120")]
+
+
+def test_a_night_that_would_cost_less_than_nothing_is_refused() -> None:
+    # 500 a night, and one court said to be 600 cheaper than the others.
+    with pytest.raises(PricingError, match="would be negative"):
+        shares_by_game(
+            Decimal("400"),
+            [False, False],
+            5,
+            venue_cost_deltas=[Decimal("-600"), Decimal("0")],
+        )

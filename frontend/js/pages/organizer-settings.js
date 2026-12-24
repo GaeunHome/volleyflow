@@ -754,7 +754,9 @@ function renderSeasonTab(season) {
     ? tile("一般場次", plain, false) +
       tile(
         "冷氣場次",
-        cooledGame ? Number(cooledGame.share) : plain + acExtraEach(season, null),
+        cooledGame
+          ? Number(cooledGame.share)
+          : plain + acExtraEach(season, plainGame || season.games[0]),
         true
       )
     : tile("每人每場", plain, false);

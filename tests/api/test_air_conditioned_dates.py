@@ -298,3 +298,20 @@ def test_the_preview_refuses_a_date_with_no_game(client: TestClient) -> None:
     )
 
     assert response.status_code == 400
+
+
+def test_what_the_page_says_the_ac_adds_is_what_switching_it_on_charges(
+    client: TestClient,
+) -> None:
+    season = _season(client, ["2031-08-04"])
+    before = _detail(client, season["id"])["games"][1]
+
+    client.put(
+        f"/games/{before['id']}/air-conditioning", json={"air_conditioned": True}
+    )
+
+    after = _detail(client, season["id"])["games"][1]
+    assert Decimal(after["share"]) == Decimal(before["share"]) + Decimal(
+        before["ac_extra"]
+    )
+    assert after["ac_extra"] == before["ac_extra"]

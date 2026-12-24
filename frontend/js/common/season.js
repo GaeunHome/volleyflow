@@ -130,15 +130,12 @@ function acPill(season, game) {
   return `<span class="meta-pill ac">${snowIcon(12)}含冷氣 +$${acExtraEach(season, game)}</span>`;
 }
 
-// The server's own prices where it has them, so this matches the ledger.
+/** What the air conditioning adds to one person's share of this game, or
+ * would add if it were switched on: the server's figure, so it matches the
+ * ledger to the dollar. An answer without it gets a close estimate.
+ */
 function acExtraEach(season, game) {
-  const cooled =
-    game && game.air_conditioned && game.share != null
-      ? game
-      : (season.games || []).find((g) => g.air_conditioned && g.share != null);
-  if (cooled && season.share_per_game != null) {
-    return Number(cooled.share) - Number(season.share_per_game);
-  }
+  if (game && game.ac_extra != null) return Number(game.ac_extra);
   return Math.ceil(Number(season.ac_surcharge) / season.capacity);
 }
 

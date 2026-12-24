@@ -72,6 +72,7 @@ from volleyflow.db.models import (
 from volleyflow.pricing import share_per_game
 from volleyflow.schedule import GameStatus, Season
 from volleyflow.settlement import (
+    ac_extras,
     season_shares,
 )
 
@@ -615,8 +616,10 @@ def get_season(
             )
         )
 
-    # Each game's price, from the same function the ledger uses.
-    shares = season_shares(season_from_rows(season_row, game_rows, member_rows))
+    # Each game's price, from the same functions the ledger uses.
+    season = season_from_rows(season_row, game_rows, member_rows)
+    shares = season_shares(season)
+    extras = ac_extras(season)
 
     games = []
     for game in game_rows:
@@ -682,6 +685,7 @@ def get_season(
                 status=game.status,
                 air_conditioned=game.air_conditioned,
                 share=shares[game.id],
+                ac_extra=extras[game.id],
                 # Null means the season's own venue.
                 location=game.location,
                 start_time=game.start_time,
@@ -742,11 +746,12 @@ def get_season(
         game_end_time=season_row.game_end_time,
         location=season_row.location,
         change_deadline_hours=season_row.change_deadline_hours,
-        # What one game costs one person before air conditioning, divided by
-        # capacity like every share.
+        # What an ordinary night costs one person, divided by capacity like
+        # every share: what only some nights cost comes out first.
         share_per_game=share_per_game(
             season_row.total_venue_cost
-            - season_row.ac_surcharge * sum(1 for g in game_rows if g.air_conditioned),
+            - season_row.ac_surcharge * sum(1 for g in game_rows if g.air_conditioned)
+            - sum((g.venue_cost_delta for g in game_rows), Decimal("0")),
             len(game_rows),
             season_row.capacity,
         ),

@@ -143,6 +143,18 @@ test("本季 shows both prices and a season fee without the refunded night", asy
   assert.equal(api.elements["season-fee"].textContent, "$880");
 });
 
+test("with no cooled night yet, 冷氣場次 is the server's price for one", async () => {
+  const api = await loaded(
+    season({
+      ac_surcharge: "350",
+      share_per_game: "57",
+      games: [game(1, "2031-09-29", { share: "57", ac_extra: "19" })],
+    })
+  );
+
+  assert.match(api.elements["price-tiles"].innerHTML, /冷氣場次[\s\S]*\$76/);
+});
+
 test("a season with no air-conditioning charge shows one price", async () => {
   const api = await loaded(season({ ac_surcharge: "0" }));
 

@@ -60,6 +60,58 @@ def shares_by_game(
 
     With no surcharge and no deltas every game gets `share_per_game`.
     """
+    base_each, deltas = _base_each(
+        total_venue_cost, air_conditioned, capacity, ac_surcharge, venue_cost_deltas
+    )
+    shares = []
+    for on, delta in zip(air_conditioned, deltas, strict=True):
+        cost = base_each + (ac_surcharge if on else Decimal("0")) + delta
+        if cost < 0:
+            raise PricingError("A game's venue cost would be negative")
+        shares.append(_per_person(cost, capacity))
+    return shares
+
+
+def ac_extra_by_game(
+    total_venue_cost: Decimal,
+    air_conditioned: Sequence[bool],
+    capacity: int,
+    ac_surcharge: Decimal = Decimal("0"),
+    venue_cost_deltas: Sequence[Decimal] | None = None,
+) -> list[Decimal]:
+    """What the air conditioning adds to each game's share: that night's
+    share with it on, less its share with it off.
+
+    The season's total moves with the night (the venue bills for what
+    ran), so `base_each` stays put and this is exactly what each person's
+    charge moves by when the night is switched. It can differ from
+    ceil(ac_surcharge / capacity) by a dollar, because each share is
+    rounded as a whole.
+    """
+    base_each, deltas = _base_each(
+        total_venue_cost, air_conditioned, capacity, ac_surcharge, venue_cost_deltas
+    )
+    return [
+        _per_person(base_each + ac_surcharge + delta, capacity)
+        - _per_person(base_each + delta, capacity)
+        for delta in deltas
+    ]
+
+
+def _per_person(cost: Decimal, capacity: int) -> Decimal:
+    return (cost / capacity).to_integral_value(rounding=ROUND_CEILING)
+
+
+def _base_each(
+    total_venue_cost: Decimal,
+    air_conditioned: Sequence[bool],
+    capacity: int,
+    ac_surcharge: Decimal,
+    venue_cost_deltas: Sequence[Decimal] | None,
+) -> tuple[Decimal, list[Decimal]]:
+    """What a night with nothing extra costs the club, and every game's
+    delta. Refuses inputs no share can be worked out from.
+    """
     total_games = len(air_conditioned)
     if total_games <= 0:
         raise PricingError("total_games must be positive")
@@ -86,11 +138,4 @@ def shares_by_game(
             "total_venue_cost"
         )
 
-    base_each = base_total / total_games
-    shares = []
-    for on, delta in zip(air_conditioned, deltas, strict=True):
-        cost = base_each + (ac_surcharge if on else Decimal("0")) + delta
-        if cost < 0:
-            raise PricingError("A game's venue cost would be negative")
-        shares.append((cost / capacity).to_integral_value(rounding=ROUND_CEILING))
-    return shares
+    return base_total / total_games, deltas

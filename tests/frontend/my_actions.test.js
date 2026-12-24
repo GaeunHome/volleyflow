@@ -258,13 +258,15 @@ test("the extra is split between the slots, not the names on the roster so far",
   assert.match(html, /\+\$30/);
 });
 
-test("where the server has priced a cooled night, the pill says its difference", () => {
-  // Rounding happens once, in Python; the pill mustn't redo it differently.
-  const season = { ac_surcharge: "540", capacity: 18, share_per_game: "205", games: [] };
+test("the pill says what the server worked out, not its own division", () => {
+  // Rounding happens once, in Python: 350 over 18 people is 20 each, but
+  // on top of this night's price it moves the share by only 19. A dearer
+  // venue the same night is no part of it.
+  const season = { ac_surcharge: "350", capacity: 18, share_per_game: "57", games: [] };
 
-  const html = acPill(season, { air_conditioned: true, share: "236" });
+  const html = acPill(season, { air_conditioned: true, share: "126", ac_extra: "19" });
 
-  assert.match(html, /\+\$31/);
+  assert.match(html, /\+\$19/);
 });
 
 test("a night with no air conditioning needs no explaining", () => {

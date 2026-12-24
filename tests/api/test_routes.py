@@ -2587,7 +2587,9 @@ def test_link_carries_over_the_guests_that_account_signed_up(
     """
     season = _start_season(client, member_names=["陳品妍"])
     typed_in_id = season["member_ids"][0]
-    with_line = identify(client, "陳品妍")
+    # Their LINE name is not the name on the roster, so they were let in as
+    # somebody new.
+    with_line = identify(client, "品妍")
     join_club(client, season["club_id"], auth_headers(with_line["token"]))
     client.post(
         f"/games/{season['games'][0]['id']}/drop-ins",

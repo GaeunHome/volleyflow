@@ -4,7 +4,13 @@ from decimal import Decimal
 from volleyflow.attendance import Absence, DropIn
 from volleyflow.players import Player
 from volleyflow.schedule import Game, GameStatus, Season
-from volleyflow.settlement import open_slots, settle_drop_in, settle_member
+from volleyflow.settlement import (
+    ac_extras,
+    open_slots,
+    season_shares,
+    settle_drop_in,
+    settle_member,
+)
 
 ALICE = Player(id=1, name="Alice")
 BOB = Player(id=2, name="Bob")
@@ -328,6 +334,18 @@ def test_turning_the_air_conditioning_off_lowers_only_that_game():
 
     assert settle_member(ALICE, before, [], []).season_fee == Decimal("2000")
     assert settle_member(ALICE, after, [], []).season_fee == Decimal("1800")
+
+
+def test_the_air_conditioning_part_is_known_for_every_game_by_its_id():
+    season = _cooled_season()
+
+    extras = ac_extras(season)
+    shares = season_shares(season)
+
+    assert extras.keys() == shares.keys()
+    cooled = next(game for game in season.games if game.air_conditioned)
+    plain = next(game for game in season.games if not game.air_conditioned)
+    assert extras[cooled.id] == shares[cooled.id] - shares[plain.id]
 
 
 def test_open_slots_counts_absences_nobody_is_filling():

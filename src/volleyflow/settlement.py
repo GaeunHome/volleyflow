@@ -10,7 +10,7 @@ from decimal import Decimal
 
 from volleyflow.attendance import Absence, DropIn
 from volleyflow.players import Player
-from volleyflow.pricing import shares_by_game
+from volleyflow.pricing import ac_extra_by_game, shares_by_game
 from volleyflow.schedule import Game, GameStatus, Season
 
 
@@ -84,6 +84,19 @@ def season_shares(season: Season) -> dict[int, Decimal]:
         [game.venue_cost_delta for game in season.games],
     )
     return {game.id: share for game, share in zip(season.games, shares, strict=True)}
+
+
+def ac_extras(season: Season) -> dict[int, Decimal]:
+    """What the air conditioning adds to each game's share, keyed by game
+    id, whether or not it ran."""
+    extras = ac_extra_by_game(
+        season.total_venue_cost,
+        [game.air_conditioned for game in season.games],
+        season.capacity,
+        season.ac_surcharge,
+        [game.venue_cost_delta for game in season.games],
+    )
+    return {game.id: extra for game, extra in zip(season.games, extras, strict=True)}
 
 
 def settle_member(

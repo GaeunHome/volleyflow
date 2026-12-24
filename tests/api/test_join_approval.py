@@ -2,10 +2,13 @@
 
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
 
 from tests.api.factories import auth_headers, create_club, identify, start_season
 from volleyflow.api.invites import invite_token
+from volleyflow.db.models import ClubMemberRow
 
 
 def _club(client: TestClient) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -203,3 +206,72 @@ def test_only_the_organizer_can_add_a_visitor(client: TestClient) -> None:
     )
 
     assert response.status_code == 403
+
+
+def test_a_name_shared_with_somebody_waiting_still_means_the_member(
+    client: TestClient,
+) -> None:
+    # Whoever is waiting has not been let in, so the club's names are not
+    # theirs to answer to: a season built from names must not pick them.
+    club = create_club(client)
+    waiting, _, _ = _ask(client, club, "Bob")
+    season = start_season(
+        client,
+        club_id=club["id"],
+        organizer_token=club["organizer_token"],
+        member_names=["Bob"],
+    )
+
+    assert season["member_ids"] != [waiting["id"]]
+    absence = client.post(
+        "/absences", json={"player_name": "Bob", "game_id": season["games"][0]["id"]}
+    )
+    assert absence.json()["player_id"] == season["member_ids"][0]
+
+
+def test_somebody_with_a_members_name_is_not_let_in_until_they_change_it(
+    client: TestClient,
+) -> None:
+    club = create_club(client)
+    client.post(f"/clubs/{club['id']}/guests", json={"name": "Bob"})
+    waiting, headers, _ = _ask(client, club, "Bob")
+    approve = f"/clubs/{club['id']}/members/{waiting['id']}/approve"
+
+    refused = client.post(approve, json={"as_fixed": False})
+    client.put(
+        f"/players/{waiting['id']}/name",
+        json={"name": "Bobby"},
+        headers=headers,
+    )
+    approved = client.post(approve, json={"as_fixed": False})
+
+    assert refused.status_code == 400
+    assert refused.json()["detail"] == "This club already has a member named 'Bob'"
+    assert approved.status_code == 200
+
+
+def test_asking_to_join_from_two_devices_at_once_is_one_request(
+    client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Both requests see no membership; the second to write finds the
+    # first's row already there.
+    club = create_club(client)
+    _, headers, _ = _ask(client, club, "Bob")
+    db_session.expunge_all()
+    real_get = db_session.get
+    monkeypatch.setattr(
+        db_session,
+        "get",
+        lambda model, *args, **kwargs: (
+            None if model is ClubMemberRow else real_get(model, *args, **kwargs)
+        ),
+    )
+
+    again = client.post(
+        f"/clubs/{club['id']}/join",
+        json={"invite": invite_token(club["id"])},
+        headers=headers,
+    )
+
+    assert again.status_code == 400
+    assert again.json()["detail"].startswith("Already asked to join")

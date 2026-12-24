@@ -81,6 +81,10 @@ const _API_ERROR_PATTERNS = [
   [/^You are not a member of this club$/, () => "你不是這個球隊的成員"],
   [/^Waiting for the organizer to approve you$/, () => "還在等管理員核准，核准後才能使用"],
   [/^Already asked to join/, () => "已經送出申請，正在等管理員核准"],
+  [
+    /^This club already has a member named ['"](.*)['"]$/,
+    (m) => `球隊中已有同名成員「${m[1]}」，請申請者至個人資料更改名稱後再核准`,
+  ],
   [/^Not waiting to be approved$/, () => "這個人已經不在待核准名單上了"],
   [/^Only a payment or refund can be undone$/, () => "只有收款或退款可以復原"],
   [/^That payment has already been undone$/, () => "這筆已經復原過了"],
@@ -220,6 +224,11 @@ const _API_ERROR_PATTERNS = [
   // checks, which reach the reader through the routes that call it.
   [/^gender is required when signing up a new person$/, () => "新增的人需選擇性別"],
   [/^player_name cannot be blank$/, () => "名字不能空白"],
+  [
+    /^(capacity|minimum_roster|change_deadline_hours) cannot be cleared$/,
+    () => "人數與截止時間不得為空白",
+  ],
+  [/^A value in the request is out of range$/, () => "輸入的內容超出可接受的範圍"],
   [/^(total_venue_cost|ac_surcharge) must be a whole-dollar amount$/, () => "金額需填寫整數元"],
   [/^total_games must be positive$/, () => "本季至少需要一個場次"],
   [/^capacity must be positive$/, () => "人數上限需大於 0"],

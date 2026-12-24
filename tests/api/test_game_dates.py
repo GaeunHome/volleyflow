@@ -284,6 +284,19 @@ def test_a_pricier_court_raises_that_night_only(client: TestClient) -> None:
     ) + Decimal("100"), "200 over a capacity of 2"
 
 
+def test_a_pricier_court_leaves_the_seasons_own_price_alone(client: TestClient) -> None:
+    # share_per_game is what an ordinary night costs, so what one night
+    # costs on top is no part of it.
+    season = _priced_season(client)
+    before = client.get(f"/seasons/{season['id']}").json()
+
+    client.patch(f"/games/{season['games'][0]['id']}", json={"venue_cost_delta": "200"})
+
+    after = client.get(f"/seasons/{season['id']}").json()
+    assert after["share_per_game"] == before["share_per_game"]
+    assert after["share_per_game"] == after["games"][1]["share"]
+
+
 def test_a_pricier_court_corrects_the_charge_with_one_adjustment(
     client: TestClient,
 ) -> None:

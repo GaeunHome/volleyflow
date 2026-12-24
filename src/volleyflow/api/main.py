@@ -8,12 +8,15 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import DataError
 
 from volleyflow.api.access_logging import AccessLogFilter
 from volleyflow.api.error_reporting import ErrorReportingMiddleware, store_error_event
 from volleyflow.api.routes import router
 from volleyflow.deployment import allowed_origins
 from volleyflow.pricing import PricingError
+
+logger = logging.getLogger(__name__)
 
 # Swagger UI and the OpenAPI schema map the whole API, so they are off
 # unless VOLLEYFLOW_DOCS=1 (local only).
@@ -70,6 +73,19 @@ app.include_router(router)
 async def pricing_error(_request: Request, exc: PricingError) -> JSONResponse:
     return JSONResponse(
         status_code=status.HTTP_400_BAD_REQUEST, content={"detail": str(exc)}
+    )
+
+
+@app.exception_handler(DataError)
+async def unstorable_value(_request: Request, exc: DataError) -> JSONResponse:
+    """A value the database cannot hold, such as an id past the integer
+    range: the request's fault, so it is refused rather than reported as
+    a crash, which would push real ones off the developer's page.
+    """
+    logger.warning("Refused a value the database cannot hold (%s)", type(exc.orig))
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        content={"detail": "A value in the request is out of range"},
     )
 
 

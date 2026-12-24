@@ -7,6 +7,7 @@ put more people on court than Season.capacity, including the organizer."
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+import pytest
 from fastapi.testclient import TestClient
 
 from tests.api.factories import create_club, start_season
@@ -368,3 +369,28 @@ def test_raising_the_capacity_lets_the_queue_in_order(client: TestClient) -> Non
     assert ledger["balance"] == f"-{game['share']}", (
         "charged one night at the new share"
     )
+
+
+@pytest.mark.parametrize("capacity", [0, -1, None, 10**12])
+def test_a_capacity_no_game_could_have_is_refused(
+    client: TestClient, capacity: int | None
+) -> None:
+    season = start_season(client, member_names=["Alice"])
+    # With nobody on the roster, nothing else holds the capacity up.
+    client.delete(f"/seasons/{season['id']}/members/{season['member_ids'][0]}")
+
+    response = client.patch(f"/seasons/{season['id']}", json={"capacity": capacity})
+
+    assert response.status_code == 422
+    assert client.get(f"/seasons/{season['id']}").json()["capacity"] == 18
+
+
+@pytest.mark.parametrize("field", ["minimum_roster", "change_deadline_hours"])
+def test_a_season_rule_that_always_has_a_value_cannot_be_cleared(
+    client: TestClient, field: str
+) -> None:
+    season = start_season(client, member_names=["Alice"])
+
+    response = client.patch(f"/seasons/{season['id']}", json={field: None})
+
+    assert response.status_code == 422

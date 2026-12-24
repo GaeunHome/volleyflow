@@ -21,6 +21,10 @@ SignedDollars = Annotated[
 ]
 VenueDollars = Annotated[Decimal, Field(decimal_places=0, ge=0, le=MAX_STORED_DOLLARS)]
 
+Capacity = Annotated[int, Field(ge=1, le=1000)]
+MinimumRoster = Annotated[int, Field(ge=0, le=1000)]
+DeadlineHours = Annotated[int, Field(ge=0, le=24 * 365)]
+
 CLUB_NAME_MAX = 20
 # Long names wrapped the club chip onto three lines on a phone.
 ClubName = Annotated[
@@ -141,12 +145,12 @@ class SeasonCreate(BaseModel):
     """
     game_dates: list[date] = Field(min_length=1)
     member_names: list[str] = Field(min_length=1)
-    capacity: int = 18
-    minimum_roster: int = 12
+    capacity: Capacity = 18
+    minimum_roster: MinimumRoster = 12
     game_start_time: time | None = None
     game_end_time: time | None = None
     location: str | None = None
-    change_deadline_hours: int = Field(default=24, ge=0)
+    change_deadline_hours: DeadlineHours = 24
 
 
 class SeasonUpdate(BaseModel):
@@ -157,18 +161,21 @@ class SeasonUpdate(BaseModel):
 
     total_venue_cost: VenueDollars | None = None
     ac_surcharge: VenueDollars | None = None
-    capacity: int | None = None
-    minimum_roster: int | None = None
+    capacity: Capacity | None = None
+    minimum_roster: MinimumRoster | None = None
     game_start_time: time | None = None
     game_end_time: time | None = None
     location: str | None = None
-    change_deadline_hours: int | None = Field(default=None, ge=0)
+    change_deadline_hours: DeadlineHours | None = None
 
     @model_validator(mode="after")
-    def venue_amounts_cannot_be_cleared(self) -> "SeasonUpdate":
+    def rules_that_always_have_a_value_cannot_be_cleared(self) -> "SeasonUpdate":
         for field in ("total_venue_cost", "ac_surcharge"):
             if field in self.model_fields_set and getattr(self, field) is None:
                 raise ValueError(f"{field} must be a whole-dollar amount")
+        for field in ("capacity", "minimum_roster", "change_deadline_hours"):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"{field} cannot be cleared")
         return self
 
 
@@ -574,6 +581,10 @@ class GameDetailOut(BaseModel):
     """Whether the air conditioning ran, or is forecast to."""
     share: Decimal
     """What this game costs one person; games can cost different amounts."""
+    ac_extra: Decimal
+    """What the air conditioning adds to `share` on this night: included in
+    it when it ran, and what switching it on would add when it did not.
+    """
     location: str | None = None
     start_time: time | None = None
     end_time: time | None = None
@@ -599,9 +610,9 @@ class SeasonDetailOut(BaseModel):
     location: str | None
     change_deadline_hours: int
     share_per_game: Decimal
-    """What one game without air conditioning costs one person: the
-    figure a season is described by. Each game carries its own
-    `share`.
+    """What one ordinary game costs one person, without air conditioning or
+    another venue: the figure a season is described by. Each game
+    carries its own `share`.
     """
     ac_surcharge: Decimal
     """What one game's air conditioning adds to the venue bill."""

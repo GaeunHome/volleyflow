@@ -96,10 +96,19 @@ def _unique_display_name(
 
 
 def _find_player_by_name(db: Session, club_id: int, name: str) -> PlayerRow | None:
+    """The member with this name. Somebody still waiting to be let in is
+    not one: they choose their own name, and it must not stand in for a
+    member's.
+    """
     return (
         db.query(PlayerRow)
         .join(ClubMemberRow, ClubMemberRow.player_id == PlayerRow.id)
-        .filter(ClubMemberRow.club_id == club_id, PlayerRow.name == name)
+        .filter(
+            ClubMemberRow.club_id == club_id,
+            ClubMemberRow.status == "active",
+            PlayerRow.name == name,
+        )
+        .order_by(PlayerRow.id)
         .populate_existing()
         .first()
     )

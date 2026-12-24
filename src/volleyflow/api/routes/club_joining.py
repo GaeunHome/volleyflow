@@ -6,12 +6,14 @@ from fastapi import (
     HTTPException,
     status,
 )
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from volleyflow.api.dependencies import get_db
 from volleyflow.api.invites import club_id_from_invite_token, invite_token
 from volleyflow.api.routes._audit import _audit
 from volleyflow.api.routes._people import (
+    _find_player_by_name,
     _gender,
     _get_club_or_404,
     _get_player_or_404,
@@ -103,7 +105,16 @@ def join_club(
             wants_fixed_membership=payload.wants_fixed_membership,
         )
     )
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as e:
+        # Another device of theirs asked in the same moment: one request is
+        # what they meant.
+        db.rollback()
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "Already asked to join — waiting for the organizer",
+        ) from e
     return MemberOut(
         id=current_player.id,
         name=current_player.name,
@@ -155,6 +166,10 @@ def approve_member(
     """Lets somebody who asked to join into the club. Putting them on a
     season's roster is a separate request, so money is worked out in
     one place.
+
+    Refused while a member has the same name, because names pick people
+    out within a club. The organizer either links the two (the same
+    person) or asks the newcomer to change theirs.
     """
     _get_club_or_404(db, club_id)
     _require_organizer(db, club_id, current_player)
@@ -163,11 +178,17 @@ def approve_member(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not a member of this club")
     if membership.status != "pending":
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Not waiting to be approved")
+    player = _get_player_or_404(db, player_id)
+    if _find_player_by_name(db, club_id, player.name) is not None:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            f"This club already has a member named {player.name!r}",
+        )
     membership.status = "active"
     membership.wants_fixed_membership = payload.as_fixed
     _audit(db, current_player, "member_approved", club_id, subject_id=player_id)
     db.commit()
-    player = _get_player_or_404(db, player_id)
+    db.refresh(player)
     return MemberOut(
         id=player.id,
         name=player.name,
