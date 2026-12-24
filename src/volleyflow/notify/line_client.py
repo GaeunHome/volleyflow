@@ -1,4 +1,4 @@
-"""Thin wrapper around the LINE Messaging API push endpoint."""
+"""Thin wrapper around the LINE Messaging API's push and reply endpoints."""
 
 import logging
 import os
@@ -6,6 +6,7 @@ import os
 import httpx
 
 _PUSH_URL = "https://api.line.me/v2/bot/message/push"
+_REPLY_URL = "https://api.line.me/v2/bot/message/reply"
 _PROFILE_URL = "https://api.line.me/v2/bot/profile/{user_id}"
 
 # Transport diagnostics can include the profile URL and its LINE user ID.
@@ -40,15 +41,15 @@ def is_reachable(user_id: str) -> bool | None:
     return None
 
 
-def _push(to: str, text: str) -> None:
+def _send(url: str, to: dict[str, str], texts: list[str]) -> None:
     token = os.environ["LINE_CHANNEL_ACCESS_TOKEN"]
     response = httpx.post(
-        _PUSH_URL,
+        url,
         headers={
             "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
         },
-        json={"to": to, "messages": [{"type": "text", "text": text}]},
+        json={**to, "messages": [{"type": "text", "text": text} for text in texts]},
         timeout=10,
     )
     response.raise_for_status()
@@ -56,7 +57,15 @@ def _push(to: str, text: str) -> None:
 
 def push_to_user(user_id: str, text: str) -> None:
     """Sends a private text message to one person."""
-    _push(user_id, text)
+    _send(_PUSH_URL, {"to": user_id}, [text])
+
+
+def reply_to_message(reply_token: str, texts: list[str]) -> None:
+    """Answers one message somebody sent, with up to five of our own. A
+    token works once and soon expires. Replies do not count towards the
+    monthly quota of pushes.
+    """
+    _send(_REPLY_URL, {"replyToken": reply_token}, texts)
 
 
 # Deliberately no push_to_group: nothing this app sends goes to a group

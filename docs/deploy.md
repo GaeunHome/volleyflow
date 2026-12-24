@@ -38,6 +38,9 @@ branch) for development and CI keeps tests away from real data.
 LIFF can only be tested inside the LINE app. A desktop browser stops at
 LINE's sign-in page.
 
+The same Messaging API channel can also answer members' messages. That is
+off by default; [assistant.md](assistant.md) says how to turn it on.
+
 ## 3. The API
 
 On Render: **New > Blueprint**, pick your fork, and `render.yaml` sets up

@@ -509,20 +509,24 @@ def fee_notice_text(session: Session, season: SeasonRow, due: FeeDue) -> str:
     body.append(f"本季季費：${due.fee}")
     body.extend(_earlier_lines(due))
     body += ["", f"應繳金額：${due.due}"]
+    return _message(
+        "繳費通知",
+        _club_name(session, season.club_id),
+        body,
+        ("帳務明細", _ledger_link(season.club_id)),
+    )
+
+
+def _ledger_link(club_id: int) -> str:
+    """The ledger's address, opening on this club."""
     ledger = urlsplit(LEDGER_URL)
     query = [
         (key, value)
         for key, value in parse_qsl(ledger.query, keep_blank_values=True)
         if key != "club"
     ]
-    query.append(("club", str(season.club_id)))
-    link = ledger._replace(query=urlencode(query)).geturl()
-    return _message(
-        "繳費通知",
-        _club_name(session, season.club_id),
-        body,
-        ("帳務明細", link),
-    )
+    query.append(("club", str(club_id)))
+    return ledger._replace(query=urlencode(query)).geturl()
 
 
 def _earlier_lines(due: FeeDue) -> list[str]:

@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import DataError
 
+from volleyflow.api import line_webhook
 from volleyflow.api.access_logging import AccessLogFilter
 from volleyflow.api.error_reporting import ErrorReportingMiddleware, store_error_event
 from volleyflow.api.routes import router
@@ -67,6 +68,10 @@ app.add_middleware(
 )
 
 app.include_router(router)
+
+# The LINE assistant. Without the switch the address does not exist.
+if os.environ.get("VOLLEYFLOW_ASSISTANT") == "1":
+    app.include_router(line_webhook.router)
 
 
 @app.exception_handler(PricingError)
