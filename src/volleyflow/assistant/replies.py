@@ -1,170 +1,520 @@
-"""The assistant's replies: a member's own games, or their own balance.
+"""Every word the assistant says, laid out on cards.
 
-Each reply is a fixed form filled in from the database. It is chosen by
-topic alone and never sees the member's message, so it can only state the
-reader's own records, says whose they are, and says that nothing changed.
+Each reply is a fixed form filled in from the database; no model writes
+any of it.
 """
 
+import re
+from collections.abc import Sequence
+from datetime import date
 from decimal import Decimal
+from itertools import groupby
 
-from sqlalchemy import func
-from sqlalchemy.orm import Session
-
-from volleyflow.api.routes._money import _club_balances_up_to_now
-from volleyflow.api.routes._people import _today_in_taiwan
-from volleyflow.assistant.topics import Topic
-from volleyflow.db.models import (
-    PLAYING,
-    AbsenceRow,
-    ClubMemberRow,
-    ClubRow,
-    DropInRow,
-    GameRow,
-    SeasonMemberRow,
-    SeasonRow,
+from volleyflow.assistant.cards import (
+    ACCENT,
+    BAD,
+    FAINT,
+    GOOD,
+    INK,
+    PINK,
+    SOFT,
+    WARN,
+    Part,
+    bar,
+    bubble,
+    button,
+    card,
+    chip,
+    columns,
+    dated,
+    fact,
+    in_a_row,
+    leads_on,
+    opens,
+    panel,
+    says,
+    sends_back,
+    separator,
+    side_by_side,
+    stacked,
+    text,
 )
+from volleyflow.assistant.proposals import (
+    Button,
+    Money,
+    Move,
+    Outcome,
+    Plan,
+    Reason,
+    RefusedError,
+    Step,
+)
+from volleyflow.assistant.requests import WEEKDAYS, Action, Which, how_soon
+from volleyflow.assistant.views import MyClub, MyGame, Night, Roster, Standing
 from volleyflow.notify import reminders
-from volleyflow.schedule import GameStatus
+from volleyflow.notify.line_client import Card
 
 _APP = "VolleyFlow"
-_GAMES_SHOWN = 4
-_CLUBS_SHOWN = 5
-"""LINE takes at most five messages in one reply."""
 
-_NOTHING_CHANGED = ["僅供查詢，", "未變更任何紀錄。"]
+CANCELLED = "已取消，未變更任何紀錄。"
+EXPIRED = "確認時間已過，請重新提出。"
+UNAVAILABLE = f"目前無法處理，請至 {_APP} 查看。"
+CANCEL_DATA = "cancel"
 
+_NAMES = {
+    Action.LEAVE: "請假",
+    Action.CANCEL_LEAVE: "取消請假",
+    Action.SUBSTITUTE: "指定代打",
+    Action.SIGN_UP: "報名",
+    Action.CANCEL_SIGNUP: "取消報名",
+    Action.ROSTER: "查看名單",
+}
 
-def replies_to_member(db: Session, player_id: int, topic: Topic) -> list[str]:
-    """One message for each club the member is in."""
-    if topic is Topic.OTHER:
-        return [help_reply()]
-    clubs = (
-        db.query(ClubRow)
-        .join(ClubMemberRow, ClubMemberRow.club_id == ClubRow.id)
-        .filter(ClubMemberRow.player_id == player_id, ClubMemberRow.status == "active")
-        .order_by(ClubRow.id)
-        .limit(_CLUBS_SHOWN)
-        .all()
-    )
-    if not clubs:
-        return [no_club_reply()]
-    if topic is Topic.GAMES:
-        return [_games_reply(db, player_id, club) for club in clubs]
-    balances = _club_balances_up_to_now(db, player_id, _today_in_taiwan())
-    return [_balance_reply(club, balances.get(club.id, Decimal(0))) for club in clubs]
+_DONE = {
+    Action.LEAVE: "已完成請假",
+    Action.CANCEL_LEAVE: "已取消請假",
+    Action.SUBSTITUTE: "已指定代打",
+    Action.SIGN_UP: "已完成報名",
+    Action.CANCEL_SIGNUP: "已取消報名",
+}
 
+_MOVE = {
+    Move.STANDS_IN: "代打",
+    Move.PLAYS: "報名",
+    Move.QUEUES: "候補",
+    Move.STAYS_ON: "改為臨打",
+    Move.LEAVES_COURT: "取消報名",
+    Move.LEAVES_QUEUE: "取消候補",
+    Move.TAKES_FREED_PLACE: "遞補",
+    Move.RETURNS_TO_QUEUE: "退回候補",
+}
 
-def help_reply() -> str:
-    return reminders._message(
-        "查詢服務",
-        _APP,
-        [
-            "可查詢您本人的",
-            "場次與帳務。",
-            "",
-            "報名、請假等事項，",
-            f"請至 {_APP}。",
-        ],
-        ("場次與報名", reminders.APP_URL),
-    )
+_MONEY = {
+    Money.REFUND_AT_SETTLEMENT: [("退費", "季末結算時退回")],
+    Money.REFUND_IF_COVERED: [("遞補", "目前無人"), ("退費", "有人遞補才退費")],
+    Money.REFUND_WITHDRAWN: [("退費", "本場不再退費")],
+    Money.FEE_EACH: [("費用", "每位 ${}")],
+    Money.FEE_ONCE_PLAYING: [("候補費用", "遞補上場才收 ${}")],
+    Money.FEE_REMOVED: [("費用", "取消收費 ${}")],
+}
 
-
-def no_club_reply() -> str:
-    return reminders._message(
-        "查詢服務",
-        _APP,
-        ["目前無所屬球隊。", "請由邀請連結加入。"],
-        (_APP, reminders.APP_URL),
-    )
-
-
-def unavailable_reply() -> str:
-    return reminders._message(
-        "查詢服務",
-        _APP,
-        ["目前無法查詢，", f"請至 {_APP} 查看。"],
-        (_APP, reminders.APP_URL),
-    )
+_STANDING = {
+    Standing.EXPECTED: ("預計出席", GOOD),
+    Standing.AWAY: ("已請假", WARN),
+    Standing.SIGNED_UP: ("已報名", GOOD),
+    Standing.QUEUED: ("候補第 {}", ACCENT),
+    Standing.NOT_SIGNED_UP: ("未報名", SOFT),
+    Standing.CALLED_OFF: ("本場取消", SOFT),
+}
 
 
-def _balance_reply(club: ClubRow, balance: Decimal) -> str:
-    """The one figure the app shows as 應繳; the breakdown is a tap away."""
-    if balance < 0:
-        figure = f"應繳金額：${-balance}"
-    elif balance > 0:
-        figure = f"餘額：${balance}"
-    else:
-        figure = "目前已結清。"
-    return reminders._message(
-        "您的帳務",
-        club.name,
-        [figure, "", *_NOTHING_CHANGED],
-        ("帳務明細", reminders._ledger_link(club.id)),
-    )
+# --- Looking things up --------------------------------------------------
 
 
-def _games_reply(db: Session, player_id: int, club: ClubRow) -> str:
-    start = func.coalesce(GameRow.start_time, SeasonRow.game_start_time)
-    games = (
-        db.query(GameRow, SeasonRow)
-        .join(SeasonRow, SeasonRow.id == GameRow.season_id)
-        .filter(SeasonRow.club_id == club.id, GameRow.date >= _today_in_taiwan())
-        .order_by(GameRow.date, start, GameRow.id)
-        .limit(_GAMES_SHOWN)
-        .all()
-    )
-    body = [] if games else ["目前無未來場次。", ""]
-    for game, season in games:
-        body += [reminders._when(game, season), _my_place(db, player_id, game), ""]
-    return reminders._message(
+def games_card(clubs: Sequence[tuple[MyClub, list[MyGame]]], today: date) -> Card:
+    return card(
         "您的場次",
-        club.name,
-        [*body, *_NOTHING_CHANGED],
-        ("場次與報名", reminders.APP_URL),
-    )
-
-
-def _my_place(db: Session, player_id: int, game: GameRow) -> str:
-    """Where this player stands in one game: a person is in exactly one of
-    playing, away or queued, or in none.
-    """
-    if game.status != GameStatus.SCHEDULED:
-        return "本場已取消"
-    if db.get(SeasonMemberRow, (game.season_id, player_id)) is not None:
-        absence = (
-            db.query(AbsenceRow)
-            .filter(
-                AbsenceRow.game_id == game.id,
-                AbsenceRow.player_id == player_id,
-                AbsenceRow.cancelled_at.is_(None),
+        [
+            bubble(
+                club.name,
+                "您的場次",
+                [
+                    stacked([_game_line(game, today) for game in games], spacing="lg")
+                    if games
+                    else text("目前無未來場次。", size="md")
+                ],
+                [button(opens("查看全部場次", reminders.APP_URL), "quiet")],
             )
-            .first()
-        )
-        if absence is None:
-            return "預計出席"
-        substitute = (
-            db.query(DropInRow.id)
-            .filter(DropInRow.covers_absence_id == absence.id, DropInRow.playing())
-            .first()
-        )
-        return "已請假，已有代打" if substitute is not None else "已請假"
-    signup = (
-        db.query(DropInRow)
-        .filter(
-            DropInRow.game_id == game.id,
-            DropInRow.player_id == player_id,
-            DropInRow.playing() | DropInRow.queued(),
-        )
-        .first()
+            for club, games in clubs
+        ],
     )
-    if signup is None:
-        return "尚未報名"
-    if signup.status == PLAYING:
-        return "已報名"
-    queue = (
-        db.query(DropInRow.id)
-        .filter(DropInRow.game_id == game.id, DropInRow.queued())
-        .order_by(DropInRow.queued_at, DropInRow.id)
-        .all()
+
+
+def _game_line(game: MyGame, today: date) -> Part:
+    night = game.night
+    words, color = _STANDING[game.standing]
+    off = game.standing is Standing.CALLED_OFF
+    line = dated(
+        f"{night.day.month}/{night.day.day}",
+        f"週{WEEKDAYS[night.day.weekday()]}",
+        how_soon(night.day, today),
+        night.time,
+        [chip(words.format(game.place), color), *([] if off else [leads_on(FAINT)])],
     )
-    return f"候補第 {[row.id for row in queue].index(signup.id) + 1} 順位"
+    return line if off else {**line, "action": _roster_action(night)}
+
+
+def balance_card(balances: Sequence[tuple[MyClub, Decimal]]) -> Card:
+    """The clubs are never added up: each is owed to somebody else."""
+    lines: list[Part] = []
+    for club, balance in balances:
+        if balance < 0:
+            words, color = "應繳", BAD
+        else:
+            words, color = ("餘額", GOOD) if balance > 0 else ("已結清", SOFT)
+        amount = text(f"${abs(balance):,}", size="xxl", bold=True, color=color, flex=0)
+        named = stacked(
+            [text(club.name, size="md"), text(words, color=SOFT)],
+            flex=1,
+        )
+        link = opens("帳務明細", reminders._ledger_link(club.club_id))
+        lines += [separator(), side_by_side([named, amount], action=link)]
+    club_to_open = min(balances, key=lambda pair: pair[1])[0]
+    over = balances[0][0].name if len(balances) == 1 else _in_clubs(len(balances))
+    details = opens("查看明細", reminders._ledger_link(club_to_open.club_id))
+    return card(
+        "您的帳務",
+        [bubble(over, "您的帳務", lines[1:], [button(details, "quiet")])],
+    )
+
+
+def roster_card(roster: Roster, today: date, another: Button | None = None) -> Card:
+    """Everybody on court by name, in columns, and what the reader can do
+    about their own place.
+    """
+    night = roster.night
+    free = roster.capacity - roster.playing
+    count = side_by_side(
+        [
+            text(f"{roster.playing} / {roster.capacity} 人", size="xl", bold=True),
+            chip(f"尚有 {free} 位", GOOD) if free > 0 else chip("已額滿", WARN),
+        ]
+    )
+    groups = [
+        stacked(
+            [text(f"{label} {len(names)}", color=color, bold=True), columns(names)],
+            spacing="sm",
+        )
+        for label, names, color in (
+            ("男", roster.men, ACCENT),
+            ("女", roster.women, PINK),
+            ("未填性別", roster.unsaid, SOFT),
+        )
+        if names
+    ]
+    away = [
+        name if substitute is None else f"{name}（代打 {substitute}）"
+        for name, substitute in roster.away
+    ]
+    queued = [f"{place}. {name}" for place, name in enumerate(roster.queued, 1)]
+    others = [
+        fact(f"{label} {len(names)}", "\n".join(names))
+        for label, names in (("請假", away), ("候補", queued))
+        if names
+    ]
+    filled = [(len(roster.men), ACCENT), (len(roster.women), PINK)]
+    return card(
+        f"{night.club} {night.when} 名單",
+        [
+            bubble(
+                f"{night.club}・{how_soon(night.day, today)}",
+                night.when,
+                [
+                    stacked(
+                        [
+                            count,
+                            bar([*filled, (len(roster.unsaid), SOFT)], roster.capacity),
+                        ],
+                        spacing="sm",
+                    ),
+                    *groups,
+                    *([separator(), *others] if others else []),
+                ],
+                in_a_row([*_own_place(roster), *_another(another)]),
+            )
+        ],
+    )
+
+
+_OWN_PLACE = {
+    Standing.EXPECTED: ("請假", Action.LEAVE),
+    Standing.AWAY: ("取消請假", Action.CANCEL_LEAVE),
+    Standing.SIGNED_UP: ("取消報名", Action.CANCEL_SIGNUP),
+    Standing.QUEUED: ("取消候補", Action.CANCEL_SIGNUP),
+    Standing.NOT_SIGNED_UP: ("報名", Action.SIGN_UP),
+}
+
+
+def _own_place(roster: Roster) -> list[Part]:
+    """Brings up the card to confirm; changes nothing by itself."""
+    if roster.standing not in _OWN_PLACE:
+        return []
+    label, action = _OWN_PLACE[roster.standing]
+    about = action in (Action.SIGN_UP, Action.CANCEL_SIGNUP)
+    plan = Plan(action, roster.night.game_id, (roster.reader,) if about else ())
+    return [button(sends_back(label, Button(Step.SHOW, plan).packed()), "other")]
+
+
+# --- Changes ------------------------------------------------------------
+
+
+def confirm_card(
+    outcome: Outcome,
+    confirm: Button,
+    today: date,
+    another: Button | None = None,
+    *,
+    changed_since: bool = False,
+) -> Card:
+    """What pressing the first button will do."""
+    label = f"確認{_name_of(outcome)}"
+    cancel = button(sends_back("取消", CANCEL_DATA), "quiet", SOFT)
+    buttons = [
+        button(sends_back(label, confirm.packed())),
+        *in_a_row([*_another(another), cancel]),
+    ]
+    warning = [text("名單已有異動，請重新確認。", size="md", color=WARN, bold=True)]
+    return card(
+        f"{label}：{outcome.night.club} {outcome.night.when}",
+        [
+            bubble(
+                outcome.night.club,
+                label,
+                [*(warning if changed_since else []), *_what_happens(outcome, today)],
+                buttons,
+            )
+        ],
+    )
+
+
+def done_card(outcome: Outcome, today: date) -> Card:
+    title = _DONE[outcome.action]
+    if _only_queues(outcome):
+        title = "已加入候補"
+    return card(
+        f"{title}：{outcome.night.club} {outcome.night.when}",
+        [
+            bubble(
+                outcome.night.club,
+                title,
+                _what_happens(outcome, today),
+                [button(_roster_action(outcome.night), "quiet")],
+                color=GOOD,
+            )
+        ],
+    )
+
+
+def _what_happens(outcome: Outcome, today: date) -> list[Part]:
+    # Leave is only ever the reader's own, so their name says nothing new.
+    moves = [
+        fact(_MOVE[move], "、".join(name for _, name in names))
+        for move, names in groupby(outcome.moves, key=lambda step: step[0])
+        if move not in (Move.AWAY, Move.BACK)
+    ]
+    money = [
+        fact(label, value.format(amount))
+        for part, amount in outcome.money
+        for label, value in _MONEY[part]
+    ]
+    details = [stacked([*moves, *money], spacing="md")] if moves or money else []
+    return [_night_panel(outcome.night, today), *details]
+
+
+def _name_of(outcome: Outcome) -> str:
+    return "加入候補" if _only_queues(outcome) else _NAMES[outcome.action]
+
+
+def _only_queues(outcome: Outcome) -> bool:
+    moves = {move for move, _ in outcome.moves}
+    return outcome.action is Action.SIGN_UP and moves == {Move.QUEUES}
+
+
+def _another(another: Button | None) -> list[Part]:
+    if another is None:
+        return []
+    return [button(sends_back("其他場次", another.packed()), "quiet")]
+
+
+def _night_panel(night: Night, today: date) -> Part:
+    return panel(night.when, how_soon(night.day, today))
+
+
+def _roster_action(night: Night) -> Part:
+    shown = Button(Step.SHOW, Plan(Action.ROSTER, night.game_id))
+    return sends_back(_NAMES[Action.ROSTER], shown.packed())
+
+
+# --- Asking, and saying no ----------------------------------------------
+
+_WHY_ASK = {
+    Which.UNSAID: None,
+    Which.SEVERAL: "一次辦理一場，請逐場選擇。",
+    Which.UNLISTED: "該日期沒有場次，以下為近期場次。",
+}
+
+
+def choices_card(
+    why: Which, choices: Sequence[tuple[Plan, Night]], today: date
+) -> Card:
+    """Every choice leads to the card for that game, never to a change."""
+    clubs = {night.club_id for _, night in choices}
+    over = choices[0][1].club if len(clubs) == 1 else _in_clubs(len(clubs))
+    title = f"{_NAMES[choices[0][0].action]}：選擇場次"
+    reason = _WHY_ASK[why]
+
+    def note(night: Night) -> str:
+        soon = how_soon(night.day, today)
+        return soon if len(clubs) == 1 else f"{night.club}・{soon}"
+
+    return card(
+        title,
+        [
+            bubble(
+                over,
+                title,
+                [
+                    *([text(reason, size="md")] if reason else []),
+                    *(
+                        panel(
+                            night.when,
+                            note(night),
+                            action=sends_back(
+                                f"{night.club} {night.when}",
+                                Button(Step.SHOW, plan).packed(),
+                            ),
+                        )
+                        for plan, night in choices
+                    ),
+                ],
+            )
+        ],
+    )
+
+
+def _in_clubs(count: int) -> str:
+    return f"您參加的 {count} 個球隊"
+
+
+def menu_card() -> Card:
+    """When a message cannot be placed: what there is to choose from. Each
+    button says one of requests.COMMANDS.
+    """
+    return card(
+        "請選擇事項",
+        [
+            bubble(
+                "無法確定您的意思",
+                "請選擇事項",
+                [
+                    text(
+                        "也可以直接輸入，例如：「下週二請假」、"
+                        "「1/5 請假，小明代打」。",
+                        color=SOFT,
+                    )
+                ],
+                [
+                    button(says("請假")),
+                    button(says("報名")),
+                    button(says("場次"), "other"),
+                    button(says("名單"), "other"),
+                    button(says("帳務"), "other"),
+                ],
+            )
+        ],
+    )
+
+
+def no_club_card() -> Card:
+    return card(
+        "目前無所屬球隊",
+        [
+            bubble(
+                _APP,
+                "目前無所屬球隊",
+                [text("請由球隊的邀請連結加入。", size="md")],
+                [button(opens(f"開啟 {_APP}", reminders.APP_URL), "quiet")],
+            )
+        ],
+    )
+
+
+def refusal_card(
+    refused: RefusedError | str,
+    action: Action,
+    today: date,
+    night: Night | None = None,
+    another: Button | None = None,
+) -> Card:
+    """Why nothing was done: one of the assistant's own reasons, or the
+    English detail of a refusal by the API.
+    """
+    title, color = f"無法{_NAMES[action]}", BAD
+    if (
+        isinstance(refused, RefusedError)
+        and refused.reason is Reason.SUBSTITUTE_UNNAMED
+    ):
+        title, color = _NAMES[action], INK
+    where = [_night_panel(night, today)] if night is not None else []
+    buttons = _another(another)
+    if night is not None and action is not Action.ROSTER:
+        buttons.append(button(_roster_action(night), "quiet"))
+    buttons = in_a_row(buttons)
+    if not buttons:
+        buttons.append(button(opens(f"開啟 {_APP}", reminders.APP_URL), "quiet"))
+    return card(
+        title,
+        [
+            bubble(
+                night.club if night is not None else _APP,
+                title,
+                [*where, text(reason_for(refused), size="md")],
+                buttons,
+                color=color,
+            )
+        ],
+    )
+
+
+def reason_for(refused: RefusedError | str) -> str:
+    if isinstance(refused, RefusedError):
+        return _REASON[refused.reason].format(refused.detail)
+    for pattern, words in _API_REFUSAL:
+        if found := re.search(pattern, refused):
+            return words.format(*found.groups())
+    return f"目前無法辦理，請至 {_APP} 查看。"
+
+
+_REASON = {
+    Reason.SOMEBODY_ELSES_LEAVE: "僅能辦理您本人的請假。",
+    Reason.NO_GAMES: "目前無未來場次。",
+    Reason.NOT_FIXED: "您不是固定成員，無需請假。如已報名，請取消報名。",
+    Reason.FIXED_ALREADY: (
+        "您是固定成員，本來就會出席，無需報名。為朋友報名時，請寫明姓名。"
+    ),
+    Reason.NO_LEAVE_AHEAD: "近期場次中，沒有您的請假紀錄。",
+    Reason.NO_SIGNUP_AHEAD: "近期場次中，沒有報名紀錄。",
+    Reason.SUBSTITUTE_UNNAMED: "請一併提供代打者的姓名，例如：「1/5 請假，小明代打」。",
+    Reason.NOBODY_BY_THAT_NAME: (
+        f"球隊中查無「{{}}」。第一次參加的朋友，請至 {_APP} 報名。"
+    ),
+    Reason.SEVERAL_BY_THAT_NAME: "有多位成員符合「{}」，請提供完整姓名。",
+    Reason.NO_LEAVE: "本場沒有您的請假紀錄。",
+    Reason.NO_SIGNUP: "本場沒有{}的報名紀錄。",
+    Reason.PAST_DEADLINE: "更動期限為 {}，已經截止。如有急事，請聯絡管理員。",
+}
+
+_API_REFUSAL = [
+    (r"^Past this season's change deadline", "已過本場更動期限。"),
+    (r"^Season is already settled$", "本季已結算，名單無法變更。"),
+    (r"^This game is cancelled, so its roster", "本場已取消，名單無法變更。"),
+    (r"^Player is not a fixed member of this", "您不是本季的固定成員，無需請假。"),
+    (r"already has an absence recorded", "您本場已經請假。"),
+    (r"^That person has their own account", "對方有 LINE 帳號，須由本人報名。"),
+    (
+        r"^(.+) is a fixed member of this season and is",
+        "{}是本季固定成員，本來就會出席，無法代打。",
+    ),
+    (r"^(.+) is a fixed member of this season —", "{}是本季固定成員，無需報名。"),
+    (r"^That player is already signed up", "對方已在本場名單上。"),
+    (r"^(.+) is already signed up for this game$", "{}已在本場名單上。"),
+    (r"^(.+) is already on the waitlist", "{}已在本場候補名單上。"),
+    (r"^This game is full \(", "本場已額滿，且臨打皆為指定代打，無法再安排。"),
+    (r"^Already cancelled$|^This absence was cancelled$", "先前已經取消。"),
+    (
+        r"^You can only do that for yourself|^Only this club's organizer can",
+        "僅本人、報名者或管理員可以辦理。",
+    ),
+    (r"^You are not a member of this club$", "您不是這個球隊的成員。"),
+    (r"^Waiting for the organizer to approve you$", "加入申請尚未核准。"),
+]

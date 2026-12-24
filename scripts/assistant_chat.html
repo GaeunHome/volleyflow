@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LINE 助理測試</title>
+<style>
+  :root { color-scheme: light; font-family: "Noto Sans TC", "Microsoft JhengHei", sans-serif; }
+  body { margin: 0; background: #eef0ef; color: #1f2a26; }
+  main { display: grid; grid-template-columns: 390px minmax(260px, 340px); gap: 32px;
+    justify-content: center; padding: 24px; }
+  .phone { display: flex; flex-direction: column; height: calc(100vh - 48px); max-height: 760px;
+    border-radius: 20px; overflow: hidden; background: #8cabd9; box-shadow: 0 8px 30px #0002; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 12px 16px; background: #fff; font-weight: 700; white-space: nowrap; }
+  select, input, button { font: inherit; }
+  select { padding: 4px 8px; border: 1px solid #c8d0cc; border-radius: 8px; background: #fff; }
+  #chat { flex: 1; overflow-y: auto; padding: 16px 12px; }
+  .bubble { width: fit-content; max-width: 250px; margin: 0 0 10px; padding: 10px 14px;
+    border-radius: 16px; background: #fff; white-space: pre-line; overflow-wrap: anywhere;
+    font-size: 15px; line-height: 1.5; }
+  .mine { margin-left: auto; background: #8de055; }
+  .cards { display: flex; gap: 8px; margin: 0 -12px 10px; padding: 0 12px; overflow-x: auto; scroll-snap-type: x mandatory; scroll-padding: 12px; }
+  .card { flex: none; width: 300px; max-width: 100%; border-radius: 16px; overflow: hidden; background: #fff; scroll-snap-align: start; }
+  .box { display: flex; flex-direction: column; min-width: 0; }
+  .box.horizontal, .box.baseline { flex-direction: row; }
+  .box.baseline { align-items: baseline; }
+  .box hr { width: 100%; margin: 0; border: 0; border-top: 1px solid #dde2ea; }
+  .box button { min-height: 40px; border: 0; border-radius: 8px; background: none; font-weight: 700; font-size: 15px; cursor: pointer; }
+  [data-tap] { cursor: pointer; }
+  .took { margin: -4px 0 12px 6px; font-size: 12px; color: #fffd; }
+  form { display: flex; gap: 8px; padding: 10px; background: #fff; }
+  input { flex: 1; min-width: 0; padding: 10px 14px; border: 1px solid #c8d0cc; border-radius: 20px; }
+  form button { padding: 0 18px; border: 0; border-radius: 20px; background: #2b7a5b; color: #fff; cursor: pointer; }
+  form button:disabled { opacity: .5; }
+  aside h2 { margin: 0 0 8px; font-size: 16px; }
+  aside section { margin-bottom: 24px; }
+  .tries button { margin: 0 6px 8px 0; padding: 6px 12px; border: 1px solid #c8d0cc; border-radius: 16px;
+    background: #fff; cursor: pointer; }
+  .game { margin-bottom: 10px; padding: 12px 14px; border-radius: 12px; background: #fff; font-size: 14px; line-height: 1.6; }
+  .game b { display: block; font-size: 15px; }
+  @media (max-width: 760px) { main { grid-template-columns: 1fr; padding: 12px; } .phone { height: 80vh; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="phone">
+    <header><span>助理測試</span><select id="who" aria-label="身分"></select></header>
+    <div id="chat" aria-live="polite"></div>
+    <form id="form"><input id="text" autocomplete="off" aria-label="訊息" placeholder="輸入訊息"><button>傳送</button></form>
+  </div>
+  <aside>
+    <section class="tries"><h2>範例</h2><div id="tries"></div></section>
+    <section><h2>名單現況</h2><div id="games"></div></section>
+  </aside>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const TRIES = ["場次", "名單", "帳務", "請假", "取消請假", "報名", "取消報名", "你好"];
+  const SENTENCES = ["下週二我不能去", "這次請假，阿凱代打", "我可以打了，取消請假", "幫阿凱報名下下週", "我還欠多少？"];
+
+  function add(parent, tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    parent.append(node);
+    return node;
+  }
+
+  function showGames(games) {
+    $("games").replaceChildren();
+    for (const { date, ...lists } of games) {
+      const game = add($("games"), "div", "game");
+      add(game, "b", "", date);
+      for (const [label, names] of Object.entries(lists)) {
+        add(game, "div", "", `${label}：${names.join("、") || "無"}`);
+      }
+    }
+  }
+
+  // The parts of LINE's Flex Message format the assistant uses.
+  const SPACE = { none: 0, xs: 2, sm: 4, md: 8, lg: 12, xl: 16, xxl: 20 };
+  const SIZE = { xxs: 11, xs: 13, sm: 14, md: 16, lg: 19, xl: 22, xxl: 29 };
+  const px = (value) => (value in SPACE ? `${SPACE[value]}px` : value);
+
+  function act(action) {
+    if (action.type === "postback") send("/press", { data: action.data }, action.displayText);
+    else if (action.type === "message") send("/say", { text: action.text }, action.text);
+    else window.open(action.uri, "_blank", "noopener");
+  }
+
+  function draw(part, _index, siblings, layout) {
+    if (part.type === "separator") return document.createElement("hr");
+    const node = document.createElement(part.type === "button" ? "button" : "div");
+    if (part.type === "button") {
+      node.textContent = part.action.label;
+      node.style.color = part.style === "link" ? part.color : part.style === "primary" ? "#fff" : "#111";
+      if (part.style !== "link") node.style.background = part.color;
+    } else if (part.type === "text") {
+      node.textContent = part.text;
+      Object.assign(node.style, { fontSize: `${SIZE[part.size]}px`, color: part.color, lineHeight: 1.4,
+        fontWeight: part.weight === "bold" ? 700 : 400, textAlign: part.align || "", whiteSpace: "pre-line", overflowWrap: "anywhere" });
+    } else {
+      node.className = `box ${part.layout}`;
+      Object.assign(node.style, { gap: px(part.spacing || "none"), alignItems: part.alignItems || "",
+        background: part.backgroundColor || "", borderRadius: px(part.cornerRadius || "none"),
+        width: part.width || "", height: part.height || "", overflow: part.cornerRadius ? "hidden" : "" });
+      for (const [name, css] of [["paddingAll", "padding"], ["paddingTop", "paddingTop"], ["paddingBottom", "paddingBottom"],
+        ["paddingStart", "paddingLeft"], ["paddingEnd", "paddingRight"]]) if (part[name]) node.style[css] = px(part[name]);
+      node.append(...part.contents.map((child, i, all) => draw(child, i, all, part.layout)));
+    }
+    // LINE gives everything on one line an equal share unless told otherwise.
+    const flex = part.flex ?? (layout === "horizontal" || layout === "baseline" ? 1 : undefined);
+    const across = flex === undefined ? "" : flex === 0 ? "none" : `${flex} 1 0`;
+    if (across) node.style.flex = across;
+    if (part.action) { node.dataset.tap = ""; node.onclick = () => act(part.action); }
+    return node;
+  }
+
+  function scroll() { $("chat").scrollTop = $("chat").scrollHeight; }
+
+  async function send(path, body, shown) {
+    add($("chat"), "div", "bubble mine", shown);
+    const waiting = add($("chat"), "div", "bubble", "處理中…");
+    scroll();
+    $("form").querySelector("button").disabled = true;
+    let answer;
+    try {
+      const response = await fetch(path, { method: "POST", body: JSON.stringify({ as: $("who").value, ...body }) });
+      answer = await response.json();
+    } catch {
+      waiting.textContent = "測試伺服器沒有回應。";
+      return;
+    } finally {
+      $("form").querySelector("button").disabled = false;
+    }
+    waiting.remove();
+    const mine = $("chat").lastElementChild;
+    for (const { text, card } of answer.replies) {
+      if (text) { add($("chat"), "div", "bubble", text); continue; }
+      const row = add($("chat"), "div", "cards");
+      for (const bubble of card.type === "carousel" ? card.contents : [card]) {
+        const node = add(row, "div", "card");
+        for (const block of [bubble.body, bubble.footer]) if (block) node.append(draw(block));
+      }
+    }
+    add($("chat"), "div", "took", `${answer.seconds} 秒`);
+    showGames(answer.games);
+    $("chat").scrollTop = mine.offsetTop - $("chat").offsetTop - 12;
+  }
+
+  // Sentences need a model; without one they are met by a view.
+  for (const text of [...TRIES, ...SENTENCES]) {
+    add($("tries"), "button", "", text).onclick = () => send("/say", { text }, text);
+  }
+  $("form").onsubmit = (event) => {
+    event.preventDefault();
+    const text = $("text").value.trim();
+    if (!text) return;
+    $("text").value = "";
+    send("/say", { text }, text);
+  };
+  $("who").onchange = () => $("chat").replaceChildren();
+  fetch("/club").then((r) => r.json()).then(({ people, games }) => {
+    for (const { name, role } of people) $("who").append(new Option(role ? `${name}（${role}）` : name, name));
+    showGames(games);
+  });
+</script>
+</body>
+</html>

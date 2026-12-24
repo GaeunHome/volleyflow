@@ -2,6 +2,8 @@
 
 import logging
 import os
+from dataclasses import dataclass
+from typing import Any
 
 import httpx
 
@@ -41,7 +43,22 @@ def is_reachable(user_id: str) -> bool | None:
     return None
 
 
-def _send(url: str, to: dict[str, str], texts: list[str]) -> None:
+@dataclass(frozen=True)
+class Card:
+    """A laid-out message, in LINE's Flex Message format."""
+
+    summary: str
+    """What the chat list and the notification show in its place."""
+    contents: dict[str, Any]
+
+
+def _payload(message: str | Card) -> dict[str, Any]:
+    if isinstance(message, str):
+        return {"type": "text", "text": message}
+    return {"type": "flex", "altText": message.summary, "contents": message.contents}
+
+
+def _send(url: str, to: dict[str, str], messages: list[str | Card]) -> None:
     token = os.environ["LINE_CHANNEL_ACCESS_TOKEN"]
     response = httpx.post(
         url,
@@ -49,7 +66,7 @@ def _send(url: str, to: dict[str, str], texts: list[str]) -> None:
             "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
         },
-        json={**to, "messages": [{"type": "text", "text": text} for text in texts]},
+        json={**to, "messages": [_payload(message) for message in messages]},
         timeout=10,
     )
     response.raise_for_status()
@@ -60,12 +77,12 @@ def push_to_user(user_id: str, text: str) -> None:
     _send(_PUSH_URL, {"to": user_id}, [text])
 
 
-def reply_to_message(reply_token: str, texts: list[str]) -> None:
+def reply_to_message(reply_token: str, messages: list[str | Card]) -> None:
     """Answers one message somebody sent, with up to five of our own. A
     token works once and soon expires. Replies do not count towards the
     monthly quota of pushes.
     """
-    _send(_REPLY_URL, {"replyToken": reply_token}, texts)
+    _send(_REPLY_URL, {"replyToken": reply_token}, messages)
 
 
 # Deliberately no push_to_group: nothing this app sends goes to a group

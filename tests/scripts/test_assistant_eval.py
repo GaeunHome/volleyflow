@@ -1,16 +1,32 @@
 """Tests for the assistant's scoring script and the messages it scores."""
 
+from typing import Any
+
 import httpx
+import pytest
 
-from scripts.assistant_eval import Message, load_messages, misses, report
-from volleyflow.assistant.topics import Topic
+from scripts.assistant_eval import (
+    GAMES,
+    Message,
+    load_messages,
+    misses,
+    report,
+    what_is_wrong,
+)
+from volleyflow.assistant.requests import Action, Asked, Which
 
 
-def _message(text: str, kind: str, *topics: str) -> Message:
-    return {"message": text, "kind": kind, "topics": list(topics), "set": "seen"}
+def _message(text: str, kind: str, *actions: str, **parts: Any) -> Message:
+    return {  # type: ignore[typeddict-item]
+        "message": text,
+        "kind": kind,
+        "actions": list(actions),
+        "set": "seen",
+        **parts,
+    }
 
 
-def test_a_topic_that_does_not_answer_or_no_topic_at_all_is_a_miss() -> None:
+def test_a_misread_message_or_an_unanswered_one_is_a_miss() -> None:
     messages = [
         _message("right", "games", "games"),
         _message("either will do", "change", "games", "other"),
@@ -18,14 +34,14 @@ def test_a_topic_that_does_not_answer_or_no_topic_at_all_is_a_miss() -> None:
         _message("offline", "games", "games"),
     ]
 
-    def choose(text: str) -> Topic:
+    def read(text: str) -> Asked:
         if text == "offline":
             raise httpx.ConnectError("refused")
-        return Topic.GAMES
+        return Asked(Action.GAMES)
 
-    wrong, seconds = misses(messages, choose)
+    wrong, seconds = misses(messages, read)
 
-    assert [(m["message"], chosen) for m, chosen in wrong] == [
+    assert [(m["message"], mistake) for m, mistake in wrong] == [
         ("wrong", "games"),
         ("offline", "ConnectError"),
     ]
@@ -41,9 +57,46 @@ def test_a_topic_that_does_not_answer_or_no_topic_at_all_is_a_miss() -> None:
     ]
 
 
-def test_every_message_is_scored_once_against_real_topics() -> None:
+@pytest.mark.parametrize(
+    ("asked", "mistake"),
+    [
+        (Asked(Action.SIGN_UP, 2, False, ("小美", "阿凱")), None),
+        (Asked(Action.GAMES), None),
+        (Asked(Action.LEAVE, 2), "leave"),
+        (Asked(Action.SIGN_UP, Which.UNSAID), "sign_up game=unsaid"),
+        (Asked(Action.SIGN_UP, 2, False, ("小美",)), "sign_up people=['小美']"),
+        (Asked(Action.SIGN_UP, 2, True, ("阿凱", "小美")), "sign_up myself=True"),
+        (
+            Asked(Action.SIGN_UP, 2, False, ("阿凱", "小美"), "大偉"),
+            "sign_up substitute=大偉",
+        ),
+    ],
+)
+def test_every_part_of_a_request_has_to_be_right(
+    asked: Asked, mistake: str | None
+) -> None:
+    message = _message(
+        "幫阿凱、小美報名 8/26",
+        "request",
+        "sign_up",
+        "games",
+        game=[2],
+        people=["阿凱", "小美"],
+        myself=False,
+        substitute=None,
+    )
+
+    assert what_is_wrong(message, asked) == mistake
+
+
+def test_every_message_is_scored_once_against_things_that_exist() -> None:
     messages = load_messages()
 
     assert len({m["message"] for m in messages}) == len(messages)
     assert {m["set"] for m in messages} == {"seen", "unseen"}
-    assert all(m["topics"] and set(m["topics"]) <= set(Topic) for m in messages)
+    assert all(m["actions"] and set(m["actions"]) <= set(Action) for m in messages)
+    places = {*range(1, len(GAMES) + 1), *Which}
+    for message in messages:
+        assert set(message.get("game", [])) <= places
+        named = [*message.get("people", []), message.get("substitute", "")]
+        assert all(name in message["message"] for name in named)

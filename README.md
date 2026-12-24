@@ -42,10 +42,9 @@ deterministic, fully tested rules engine.
 - **Private notifications**: a few LINE messages at the right moment
   (final roster, promotion off the waitlist, a cancelled game), never to
   the group chat.
-- **LINE assistant** (off by default): answers a member's message with
-  their own games or balance. It only reads, and is built so that
-  misreading a message is harmless; [how, and how often it
-  does](docs/assistant.md).
+- **LINE assistant** (off by default): a member writes "I can't make it
+  next Tuesday" and confirms the card that comes back. A model only reads
+  the message; [the app's own rules do the rest](docs/assistant.md).
 
 ## Architecture
 

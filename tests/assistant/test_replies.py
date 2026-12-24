@@ -1,9 +1,11 @@
-"""Tests for the assistant's replies, set up through the API the app uses."""
+"""Tests for the assistant's cards, filled in through the API the app uses."""
 
-from datetime import timedelta
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
@@ -15,17 +17,36 @@ from tests.api.factories import (
     join_club,
     start_season,
 )
-from tests.notify.test_reminders import _width
+from tests.api.test_error_catalogue import _refusals, _render
+from tests.assistant.reading import actions, beyond_lines_limits, facts, words
 from volleyflow.api.invites import invite_token
 from volleyflow.api.routes._people import _today_in_taiwan
-from volleyflow.assistant.replies import (
-    help_reply,
-    no_club_reply,
-    replies_to_member,
-    unavailable_reply,
+from volleyflow.api.schemas import CLUB_NAME_MAX
+from volleyflow.assistant import replies, views
+from volleyflow.assistant.proposals import (
+    CHANGES,
+    Button,
+    Money,
+    Move,
+    Outcome,
+    Plan,
+    Reason,
+    RefusedError,
+    Step,
 )
-from volleyflow.assistant.topics import Topic
+from volleyflow.assistant.replies import reason_for
+from volleyflow.assistant.requests import COMMANDS, Action, Which
+from volleyflow.assistant.views import Night, Roster
+from volleyflow.db.models import PlayerRow
 from volleyflow.notify import reminders
+from volleyflow.notify.line_client import Card
+
+TODAY = date(2031, 8, 14)
+NIGHT = Night(7, 1, "週二排球", date(2031, 8, 19), "8/19（二）20:00")
+ANOTHER = Button(Step.CHOOSE_ANOTHER, Plan(Action.LEAVE, 7))
+CONFIRM = Button(
+    Step.CONFIRM, Plan(Action.LEAVE, 7), "0" * 16, datetime(2031, 8, 14, tzinfo=UTC)
+)
 
 
 @pytest.fixture(autouse=True)
@@ -49,6 +70,20 @@ def _balance_in_the_app(
     return next(str(c["balance"]) for c in clubs if c["id"] == club_id)
 
 
+def _games_card(db: Session, player_id: int) -> Card:
+    clubs = views.my_clubs(db, player_id)
+    return replies.games_card(
+        [(club, views.my_games(db, player_id, club)) for club in clubs], TODAY
+    )
+
+
+def _balance_card(db: Session, player_id: int) -> Card:
+    return replies.balance_card(views.my_balances(db, player_id))
+
+
+# --- Looking things up --------------------------------------------------
+
+
 def test_a_member_is_told_where_they_stand_in_each_coming_game(
     client: TestClient, db_session: Session
 ) -> None:
@@ -58,46 +93,25 @@ def test_a_member_is_told_where_they_stand_in_each_coming_game(
         client,
         club_id=club["id"],
         member_names=["小明"],
-        game_dates=["2031-08-19", "2031-08-26", "2031-09-02", "2031-09-09"],
+        game_dates=["2031-08-19", "2031-08-26", "2031-09-09"],
         game_start_time="20:00",
         game_end_time="22:00",
     )
-    _, away, covered, off = (game["id"] for game in season["games"])
+    _, away, off = (game["id"] for game in season["games"])
     client.patch(f"/games/{away}", json={"start_time": "19:30", "end_time": "21:30"})
     client.post("/absences", json={"player_name": "小明", "game_id": away})
-    client.post(
-        "/absences",
-        json={
-            "player_name": "小明",
-            "game_id": covered,
-            "substitute": {"player_name": "阿華"},
-        },
-    )
     assert client.post(f"/games/{off}/cancel", json={"refunded": True}).is_success
 
-    [reply] = replies_to_member(db_session, member["id"], Topic.GAMES)
+    card = _games_card(db_session, member["id"])
 
-    assert reply.splitlines() == [
-        "【週二排球】您的場次",
-        "",
-        "8/19（二）20:00",
-        "預計出席",
-        "",
-        "8/26（二）19:30",
-        "已請假",
-        "",
-        "9/2（二）20:00",
-        "已請假，已有代打",
-        "",
-        "9/9（二）20:00",
-        "本場已取消",
-        "",
-        "僅供查詢，",
-        "未變更任何紀錄。",
-        "",
-        "場次與報名：",
-        "https://liff.line.me/app",
+    assert words(card) == [
+        "週二排球",
+        "您的場次",
+        *("8/19", "週二", "下週二", "20:00", "預計出席", "›"),
+        *("8/26", "週二", "下下週二", "19:30", "已請假", "›"),
+        *("9/9", "週二", "4 週後", "20:00", "本場取消"),
     ]
+    assert actions(card)["查看全部場次"]["uri"] == "https://liff.line.me/app"
 
 
 def test_a_drop_in_is_told_whether_they_are_playing_or_where_they_queue(
@@ -117,16 +131,10 @@ def test_a_drop_in_is_told_whether_they_are_playing_or_where_they_queue(
     for name in ("先到", "排第一", "臨打", "排第三"):
         client.post("/drop-ins", json={"player_name": name, "game_id": queued})
 
-    [reply] = replies_to_member(db_session, guest["id"], Topic.GAMES)
+    card = _games_card(db_session, guest["id"])
 
-    assert [
-        line for line in reply.splitlines() if "報名" in line or "候補" in line
-    ] == [
-        "已報名",
-        "候補第 2 順位",
-        "尚未報名",
-        "場次與報名：",
-    ]
+    shown = [word for word in words(card) if word.endswith("報名") or "候補" in word]
+    assert shown == ["已報名", "候補第 2", "未報名"]
 
 
 def test_only_games_from_today_on_are_listed_and_only_the_next_four(
@@ -143,12 +151,12 @@ def test_only_games_from_today_on_are_listed_and_only_the_next_four(
         game_dates=[day.isoformat() for day in dates],
     )
 
-    [reply] = replies_to_member(db_session, member["id"], Topic.GAMES)
+    [club_card] = [views.my_clubs(db_session, member["id"])[0]]
+    card = replies.games_card(
+        [(club_card, views.my_games(db_session, member["id"], club_card))], today
+    )
 
-    listed = [
-        line for line in reply.splitlines() if "/" in line and "https" not in line
-    ]
-    assert [line.split("（")[0] for line in listed] == [
+    assert [word for word in words(card) if "/" in word] == [
         f"{day.month}/{day.day}" for day in dates[1:5]
     ]
 
@@ -158,9 +166,7 @@ def test_a_club_with_nothing_coming_up_says_so(
 ) -> None:
     member = _member(client, create_club(client), "小明")
 
-    [reply] = replies_to_member(db_session, member["id"], Topic.GAMES)
-
-    assert "目前無未來場次。" in reply.splitlines()
+    assert "目前無未來場次。" in words(_games_card(db_session, member["id"]))
 
 
 def test_the_balance_is_the_figure_the_app_shows(
@@ -171,30 +177,30 @@ def test_the_balance_is_the_figure_the_app_shows(
     season = start_season(
         client,
         club_id=club["id"],
-        total_venue_cost="3600",
+        total_venue_cost="36000",
         capacity=18,
         member_names=["小明"],
     )
     payments = f"/clubs/{club['id']}/players/{member['id']}/payments"
 
     told = []
-    for paid in (None, "200", "57"):
+    for paid in (None, "2000", "57"):
         if paid is not None:
             client.post(payments, json={"amount": paid, "season_id": season["id"]})
-        [reply] = replies_to_member(db_session, member["id"], Topic.BALANCE)
-        told.append(
-            (reply.splitlines()[2], _balance_in_the_app(client, member, club["id"]))
-        )
+        card = _balance_card(db_session, member["id"])
+        in_the_app = _balance_in_the_app(client, member, club["id"])
+        told.append((*words(card)[2:], in_the_app))
 
     assert told == [
-        ("應繳金額：$200", "-200"),
-        ("目前已結清。", "0"),
-        ("餘額：$57", "57"),
+        ("週二排球", "應繳", "$2,000", "-2000"),
+        ("週二排球", "已結清", "$0", "0"),
+        ("週二排球", "餘額", "$57", "57"),
     ]
-    assert reply.splitlines()[-1] == f"https://liff.line.me/ledger?club={club['id']}"
+    ledger = f"https://liff.line.me/ledger?club={club['id']}"
+    assert actions(card)["查看明細"]["uri"] == ledger
 
 
-def test_each_club_answers_for_itself_and_a_pending_one_does_not(
+def test_clubs_are_shown_apart_and_a_pending_one_is_not(
     client: TestClient, db_session: Session
 ) -> None:
     first = create_club(client, "第一隊")
@@ -209,67 +215,337 @@ def test_each_club_answers_for_itself_and_a_pending_one_does_not(
         headers=auth_headers(member["token"]),
     )
 
-    replies = replies_to_member(db_session, member["id"], Topic.BALANCE)
+    money = _balance_card(db_session, member["id"])
+    games = _games_card(db_session, member["id"])
 
-    assert [reply.splitlines()[0] for reply in replies] == [
-        "【第一隊】您的帳務",
-        "【第二隊】您的帳務",
+    assert words(money) == [
+        "您參加的 2 個球隊",
+        "您的帳務",
+        "第一隊",
+        "應繳",
+        "$2,000",
+        "第二隊",
+        "已結清",
+        "$0",
     ]
-    assert "應繳金額：$2000" in replies[0]
-    assert "目前已結清。" in replies[1]
+    # The button opens the one there is something to pay in.
+    ledger = f"https://liff.line.me/ledger?club={first['id']}"
+    assert actions(money)["查看明細"]["uri"] == ledger
+    assert games.contents["type"] == "carousel"
+    assert [words(Card("", club))[0] for club in games.contents["contents"]] == [
+        "第一隊",
+        "第二隊",
+    ]
 
 
-def test_somebody_with_no_club_is_told_how_to_join_one(
-    client: TestClient, db_session: Session
-) -> None:
-    stranger = identify(client, "路人")
-
-    for topic in (Topic.GAMES, Topic.BALANCE):
-        assert replies_to_member(db_session, stranger["id"], topic) == [no_club_reply()]
-
-
-def test_every_reply_is_the_readers_own_and_says_nothing_changed(
-    client: TestClient, db_session: Session
-) -> None:
-    # A message misread as the wrong topic still gets one of these, so each
-    # has to be true and harmless whatever was asked.
+@pytest.fixture
+def played(client: TestClient) -> dict[str, Any]:
+    """小明 is away with 阿強 in their place, and 後到 waits."""
     club = create_club(client, "週二排球")
-    member = _member(client, club, "小明")
-    season = start_season(client, club_id=club["id"], member_names=["小明", "小華"])
+    season = start_season(
+        client,
+        club_id=club["id"],
+        member_names=["小明", "小華", "小美"],
+        game_dates=["2031-08-19"],
+        game_start_time="20:00",
+        capacity=4,
+        minimum_roster=1,
+    )
+    club["game"] = season["games"][0]["id"]
     client.post(
         "/absences",
         json={
             "player_name": "小明",
-            "game_id": season["games"][0]["id"],
+            "game_id": club["game"],
             "substitute": {"player_name": "阿強"},
         },
     )
-
-    for topic in (Topic.GAMES, Topic.BALANCE):
-        [reply] = replies_to_member(db_session, member["id"], topic)
-        assert "】您的" in reply.splitlines()[0]
-        assert "僅供查詢，\n未變更任何紀錄。" in reply
-        assert "小華" not in reply
-        assert "阿強" not in reply
+    for name in ("訪客甲", "後到"):
+        client.post("/drop-ins", json={"player_name": name, "game_id": club["game"]})
+    return club
 
 
-def test_no_line_is_long_enough_to_wrap_on_a_small_phone(
-    client: TestClient, db_session: Session
+def test_a_roster_names_who_plays_who_is_away_and_who_waits(
+    client: TestClient, db_session: Session, played: dict[str, Any]
 ) -> None:
-    club = create_club(client, "週二排球")
-    member = _member(client, club, "小明")
-    start_season(
-        client, club_id=club["id"], member_names=["小明"], game_start_time="20:00"
-    )
-    every = [help_reply(), no_club_reply(), unavailable_reply()]
-    for topic in Topic:
-        every += replies_to_member(db_session, member["id"], topic)
+    member = _member(client, played, "看名單的人")
+    for player in db_session.query(PlayerRow):
+        genders = {"小明": "male", "小華": "male", "小美": "female"}
+        player.gender = genders.get(player.name)
+    db_session.commit()
 
-    too_long = [
-        line
-        for reply in every
-        for line in reply.splitlines()
-        if not line.startswith("https://") and _width(line) > 11
+    card = replies.roster_card(
+        views.roster(
+            db_session, db_session.get_one(PlayerRow, member["id"]), played["game"]
+        ),
+        TODAY,
+    )
+
+    assert words(card) == [
+        "週二排球・下週二",
+        "8/19（二）20:00",
+        "4 / 4 人",
+        "已額滿",
+        "男 1",
+        "小華",
+        "女 1",
+        "小美",
+        "未填性別 2",
+        "阿強",
+        "訪客甲",
+        "請假 1",
+        "小明（代打 阿強）",
+        "候補 1",
+        "1. 後到",
     ]
 
-    assert too_long == []
+
+def test_a_roster_with_room_says_how_much_and_leaves_out_empty_lists() -> None:
+    roster = Roster(
+        NIGHT,
+        capacity=6,
+        men=("小明", "小華", "小強", "阿凱"),
+        women=(),
+        unsaid=(),
+        away=(),
+        queued=(),
+        reader=1,
+        standing=views.Standing.CALLED_OFF,
+    )
+
+    card = replies.roster_card(roster, TODAY)
+
+    assert words(card)[2:] == [
+        "4 / 6 人",
+        "尚有 2 位",
+        "男 4",
+        "小明",
+        "小華",
+        "小強",
+        "阿凱",
+    ]
+    assert actions(card) == {}
+
+
+def test_a_roster_is_refused_to_anybody_outside_the_club(
+    client: TestClient, db_session: Session, played: dict[str, Any]
+) -> None:
+    outsider = _member(client, create_club(client, "別的球隊"), "外人")
+
+    with pytest.raises(HTTPException, match="not a member of this club"):
+        views.roster(
+            db_session, db_session.get_one(PlayerRow, outsider["id"]), played["game"]
+        )
+
+
+def test_every_game_listed_leads_to_its_roster_except_one_called_off(
+    client: TestClient, db_session: Session
+) -> None:
+    club = create_club(client)
+    member = _member(client, club, "小明")
+    season = start_season(
+        client,
+        club_id=club["id"],
+        member_names=["小明"],
+        game_dates=["2031-08-19", "2031-08-26"],
+    )
+    first, off = (game["id"] for game in season["games"])
+    client.post(f"/games/{off}/cancel", json={"refunded": True})
+
+    [bubble] = [_games_card(db_session, member["id"]).contents]
+
+    [_, lines] = bubble["body"]["contents"]
+    pressed = [line.get("action", {}).get("data") for line in lines["contents"]]
+    assert pressed == [Button(Step.SHOW, Plan(Action.ROSTER, first)).packed(), None]
+
+
+# --- Changes ------------------------------------------------------------
+
+
+def test_a_card_states_the_outcome_and_a_finished_change_repeats_it() -> None:
+    outcome = Outcome(
+        Action.SIGN_UP,
+        NIGHT,
+        ((Move.PLAYS, "小明"), (Move.PLAYS, "小華"), (Move.QUEUES, "小美")),
+        ((Money.FEE_EACH, "225"), (Money.FEE_ONCE_PLAYING, "225")),
+    )
+    same = {
+        "報名": "小明、小華",
+        "候補": "小美",
+        "費用": "每位 $225",
+        "候補費用": "遞補上場才收 $225",
+    }
+
+    asked = replies.confirm_card(outcome, CONFIRM, TODAY, ANOTHER)
+    done = replies.done_card(outcome, TODAY)
+
+    assert words(asked)[:4] == ["週二排球", "確認報名", "8/19（二）20:00", "下週二"]
+    assert words(done)[:4] == ["週二排球", "已完成報名", "8/19（二）20:00", "下週二"]
+    assert facts(asked) == facts(done) == same
+    assert {label: action.get("data") for label, action in actions(asked).items()} == {
+        "確認報名": CONFIRM.packed(),
+        "其他場次": ANOTHER.packed(),
+        "取消": replies.CANCEL_DATA,
+    }
+    assert list(actions(done)) == ["查看名單"]
+
+
+def test_signing_up_for_a_full_game_is_called_joining_the_queue() -> None:
+    outcome = Outcome(Action.SIGN_UP, NIGHT, ((Move.QUEUES, "小美"),))
+
+    asked = replies.confirm_card(outcome, CONFIRM, TODAY)
+    done = replies.done_card(outcome, TODAY)
+
+    assert words(asked)[1] == "確認加入候補"
+    assert list(actions(asked)) == ["確認加入候補", "取消"]
+    assert words(done)[1] == "已加入候補"
+
+
+def test_a_card_shown_again_says_the_roster_has_changed() -> None:
+    outcome = Outcome(Action.LEAVE, NIGHT, ((Move.AWAY, "小明"),))
+
+    again = replies.confirm_card(outcome, CONFIRM, TODAY, changed_since=True)
+
+    assert words(again)[2] == "名單已有異動，請重新確認。"
+
+
+# --- Asking, and saying no ----------------------------------------------
+
+
+def test_a_choice_names_the_club_and_how_soon_each_game_is() -> None:
+    other = Night(8, 2, "砂潮球隊", date(2031, 8, 27), "8/27（三）19:00")
+    plans = [Plan(Action.LEAVE, 7), Plan(Action.LEAVE, 8)]
+
+    card = replies.choices_card(
+        Which.SEVERAL, list(zip(plans, [NIGHT, other], strict=True)), TODAY
+    )
+
+    assert words(card) == [
+        "您參加的 2 個球隊",
+        "請假：選擇場次",
+        "一次辦理一場，請逐場選擇。",
+        "8/19（二）20:00",
+        "週二排球・下週二",
+        "›",
+        "8/27（三）19:00",
+        "砂潮球隊・下下週三",
+        "›",
+    ]
+    one_club = replies.choices_card(Which.UNSAID, [(plans[0], NIGHT)], TODAY)
+    assert words(one_club)[2:] == ["8/19（二）20:00", "下週二", "›"]
+    # A choice brings up that game's card, and confirms nothing by itself.
+    assert [Button.unpacked(a["data"]) for a in actions(card).values()] == [
+        Button(Step.SHOW, plan) for plan in plans
+    ]
+
+
+def test_the_menu_says_only_what_needs_no_model_to_be_understood() -> None:
+    pressed = [action["text"] for action in actions(replies.menu_card()).values()]
+
+    assert pressed
+    assert set(pressed) <= set(COMMANDS)
+
+
+def test_a_refusal_names_the_game_and_what_else_can_be_done() -> None:
+    already = replies.refusal_card(
+        "張三 already has an absence recorded for this game",
+        Action.LEAVE,
+        TODAY,
+        NIGHT,
+        ANOTHER,
+    )
+    nowhere = replies.refusal_card(RefusedError(Reason.NO_GAMES), Action.LEAVE, TODAY)
+
+    assert words(already) == [
+        "週二排球",
+        "無法請假",
+        "8/19（二）20:00",
+        "下週二",
+        "您本場已經請假。",
+    ]
+    assert list(actions(already)) == ["其他場次", "查看名單"]
+    assert words(nowhere)[1:] == ["無法請假", "目前無未來場次。"]
+    assert list(actions(nowhere)) == ["開啟 VolleyFlow"]
+
+
+def test_naming_nobody_is_a_question_not_a_failure() -> None:
+    card = replies.refusal_card(
+        RefusedError(Reason.SUBSTITUTE_UNNAMED), Action.SUBSTITUTE, TODAY
+    )
+
+    assert words(card)[1] == "指定代打"
+
+
+def test_every_refusal_a_change_can_meet_is_worded_in_chinese() -> None:
+    # The refusals of the routes the assistant calls and of the rules under
+    # them, read from the source so that a new one cannot be missed.
+    reachable = {
+        template
+        for filename, detail in _refusals()
+        if filename in {"attendance.py", "_attendance.py"}
+        for template in (_render(detail) or "").split("\n")
+    }
+    unworded = {
+        template
+        for template in reachable
+        if reason_for(template.replace("{}", "18")) == reason_for("something new")
+    }
+
+    # Asked for by id, which only the assistant itself supplies, or raised
+    # by promoting from the queue, which it cannot do.
+    assert unworded == {
+        "No {} with id {}",
+        "No waitlist entry with id {}",
+        "No drop-in with id {}",
+        "No drop-in with id {} in this game",
+        "{} is no longer in this club",
+    }
+    for reason in Reason:
+        assert reason_for(RefusedError(reason, "小明")) != reason_for("something new")
+
+
+def test_no_card_is_beyond_what_line_accepts() -> None:
+    longest = Night(10**9, 10**9, "隊" * CLUB_NAME_MAX, TODAY, "12/30（二）20:00")
+    name = "名" * 20
+    everybody = tuple((move, name) for move in Move for _ in range(10))
+    fees = tuple((money, "1000") for money in Money)
+    everyone = tuple(range(10**9, 10**9 + 10))
+    plan = Plan(Action.CANCEL_SIGNUP, 10**9, everyone, 10**9)
+    confirm = Button(Step.CONFIRM, plan, "0" * 16, datetime(2031, 8, 14, tzinfo=UTC))
+    another = Button(Step.CHOOSE_ANOTHER, plan)
+    roster = Roster(
+        longest,
+        capacity=30,
+        men=(name,) * 15,
+        women=(name,) * 10,
+        unsaid=(name,) * 5,
+        away=((name, name),) * 30,
+        queued=(name,) * 30,
+        reader=10**9,
+        standing=views.Standing.QUEUED,
+    )
+    club = views.MyClub(1, longest.club)
+    waiting = views.MyGame(longest, views.Standing.QUEUED, 9)
+    games = [waiting] * views._GAMES_SHOWN
+    cards = [
+        replies.menu_card(),
+        replies.no_club_card(),
+        replies.roster_card(roster, TODAY, another),
+        replies.games_card([(club, games)] * 30, TODAY),
+        replies.balance_card([(club, Decimal(-99999))] * 30),
+        replies.choices_card(Which.SEVERAL, [(plan, longest)] * 5, TODAY),
+        *(
+            replies.refusal_card(
+                RefusedError(reason, name), Action.SUBSTITUTE, TODAY, longest, another
+            )
+            for reason in Reason
+        ),
+    ]
+    for action in CHANGES:
+        outcome = Outcome(action, longest, everybody, fees)
+        cards.append(
+            replies.confirm_card(outcome, confirm, TODAY, another, changed_since=True)
+        )
+        cards.append(replies.done_card(outcome, TODAY))
+
+    assert [wrong for card in cards for wrong in beyond_lines_limits(card)] == []

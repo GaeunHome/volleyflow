@@ -38,6 +38,32 @@ def test_push_to_user_sends_the_recipient_and_text(
     assert captured["json"]["messages"] == [{"type": "text", "text": "hello"}]
 
 
+def test_a_reply_may_mix_plain_text_and_cards(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LINE_CHANNEL_ACCESS_TOKEN", "test-token")
+    captured: dict[str, Any] = {}
+
+    def fake_post(url: str, **kwargs: Any) -> _FakeResponse:
+        captured["url"] = url
+        captured.update(kwargs)
+        return _FakeResponse()
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+    card = line_client.Card("請確認", {"type": "bubble"})
+
+    line_client.reply_to_message("reply-token", ["先說明", card])
+
+    assert captured["url"] == "https://api.line.me/v2/bot/message/reply"
+    assert captured["json"] == {
+        "replyToken": "reply-token",
+        "messages": [
+            {"type": "text", "text": "先說明"},
+            {"type": "flex", "altText": "請確認", "contents": {"type": "bubble"}},
+        ],
+    }
+
+
 class _FakeStatusResponse:
     def __init__(self, status_code: int) -> None:
         self.status_code = status_code
