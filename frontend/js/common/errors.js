@@ -247,10 +247,7 @@ const _API_ERROR_PATTERNS = [
   [/^Invite link not recognised$/, () => "這個邀請連結無法辨識"],
 
   // Identity.
-  [
-    /^(Missing bearer token|Invalid or expired LINE ID token|No player identified for this LINE account yet)$/,
-    () => "請重新用 LINE 登入",
-  ],
+  [/^Invalid or expired LINE ID token$/, () => "請重新用 LINE 登入"],
 
   // Everything else that's actually reachable from ordinary use.
   [/^Name can't be empty$/, () => "名字不能空白"],

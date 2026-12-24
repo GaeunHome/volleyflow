@@ -30,6 +30,8 @@ let pendingInviteToken = null;
 // Set only when the token resolved; holds the page on the invite.
 let pendingInviteClubId = null;
 let pendingInviteClubName = null;
+// Why the token could not be looked up, when nobody said it is invalid.
+let pendingInviteFailure = null;
 // False until it is known whether there is a season and who is on it;
 // guards renderIntentAsk.
 let seasonLoaded = false;
@@ -37,13 +39,27 @@ let seasonLoaded = false;
 // A club's invite link carries ?invite=<token>; LIFF passes the query
 // through. The token stands in for the club id (see api/invites.py) and
 // is resolved before sign-in, which GET /invites/{token} allows. It is
-// stripped from the URL at once so a reload does not return here, and the
-// page shows 載入中 before any request goes out.
+// stripped from the URL at once, and the page shows 載入中 before any
+// request goes out.
 showPageLoading(document.getElementById("hero-wrap"));
+
+// The token is kept for this tab until the invite is answered, because
+// the page can reload before then: a lapsed LINE session starts over that
+// way, and 重新載入 is what a failed request offers.
+const INVITE_STORAGE_KEY = "vf_invite";
+
+/** The invite to answer: the link's own, else one this tab has not
+ * answered yet, unless the address asks for a particular club.
+ */
+function inviteToAnswer(params) {
+  return (
+    params.get("invite") || (params.has("club") ? null : rememberedThisVisit(INVITE_STORAGE_KEY))
+  );
+}
 
 const inviteResolved = (async () => {
   const params = new URLSearchParams(location.search);
-  const token = params.get("invite");
+  const token = inviteToAnswer(params);
   if (!token) return;
   // Only this parameter: ?as= lives in the query string too (see
   // devIdentityName).
@@ -51,15 +67,23 @@ const inviteResolved = (async () => {
   const rest = params.toString();
   history.replaceState(null, "", location.pathname + (rest ? `?${rest}` : ""));
   pendingInviteToken = token;
+  rememberThisVisit(INVITE_STORAGE_KEY, token);
   try {
     const res = await fetch(`${API_BASE}/invites/${encodeURIComponent(token)}`);
-    if (!res.ok) return; // renderInviteScreen shows "找不到這個球隊"
+    if (res.status === 404) {
+      forgetId(INVITE_STORAGE_KEY);
+      return; // renderInviteScreen shows "找不到這個球隊"
+    }
+    if (!res.ok) {
+      pendingInviteFailure = apiFailureMessage(res.status);
+      return;
+    }
     const invite = await res.json();
     pendingInviteClubId = String(invite.club_id);
     pendingInviteClubName = invite.club_name;
     rememberId(CLUB_STORAGE_KEY, pendingInviteClubId);
   } catch (e) {
-    // Same as an invalid token: nothing to join.
+    pendingInviteFailure = networkFailedMessage;
   }
 })();
 
@@ -167,6 +191,10 @@ function renderInviteScreen() {
   stopLoadingEscalation();
   document.getElementById("season-picker").hidden = true;
   const wrap = document.getElementById("hero-wrap");
+  if (pendingInviteFailure) {
+    showPageError(wrap, pendingInviteFailure);
+    return;
+  }
   if (!pendingInviteClubId) {
     wrap.innerHTML = emptyStateHtml(
       "找不到這個球隊",
@@ -214,6 +242,7 @@ function renderPendingScreen() {
 
 /** The invite went nowhere: drop it and start normally. */
 function forgetInvite() {
+  forgetId(INVITE_STORAGE_KEY);
   forgetId(CLUB_STORAGE_KEY);
   location.href = location.pathname;
 }
@@ -420,6 +449,7 @@ async function refreshMyClubs() {
     pendingInviteClubId = null;
     // Already a member: open the club.
     pendingInviteToken = null;
+    forgetId(INVITE_STORAGE_KEY);
   }
   // The invited club is listed too, so the club sheet can show it as
   // 邀請連結・尚未加入.
@@ -494,6 +524,7 @@ async function joinFromPrompt(wantsFixed, btn) {
   }
   pendingInviteClubId = null;
   pendingInviteToken = null;
+  forgetId(INVITE_STORAGE_KEY);
   await refreshMyClubs();
   renderClubChip();
   renderPendingScreen();
@@ -539,6 +570,7 @@ function renderClubRows() {
 document.getElementById("club-rows").addEventListener("click", (e) => {
   const manage = e.target.closest("[data-manage]");
   if (manage) {
+    forgetId(INVITE_STORAGE_KEY);
     rememberId(CLUB_STORAGE_KEY, manage.dataset.manage);
     location.href = "organizer.html";
     return;
@@ -551,6 +583,8 @@ document.getElementById("club-rows").addEventListener("click", (e) => {
     // A club that is not theirs yet can only be this load's invite, so
     // return through ?invite= with its token.
     const mine = myClubs.some((c) => String(c.id) === String(id));
+    // Choosing one of their own clubs sets the invite aside.
+    if (mine) forgetId(INVITE_STORAGE_KEY);
     location.href =
       mine || !pendingInviteToken
         ? location.pathname
@@ -571,6 +605,7 @@ async function createClub() {
   }
   try {
     const club = await postJson(API_BASE, "/clubs", { name: name.trim() });
+    forgetId(INVITE_STORAGE_KEY);
     rememberId(CLUB_STORAGE_KEY, String(club.id));
     location.reload();
   } catch (e) {
