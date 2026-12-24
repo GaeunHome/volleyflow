@@ -1,18 +1,19 @@
 name: Restore drill
 
-# A backup is only proven by reading it back. backup_db.py and
-# restore_db.py had been round-tripped against the dev branch, never
-# against production: the one database whose backup anybody will ever
-# need. This does it on demand. It dumps production, builds an empty
-# database from the migrations, restores the dump into it, dumps that
-# again and compares the two row for row.
+# A backup is only proven by reading it back. This does it on demand
+# against production, the one database whose backup anybody will ever
+# need: it dumps production, builds an empty database from the
+# migrations, restores the dump into it, dumps that again and compares
+# the two row for row.
 #
-# Production rows pass through this runner and nowhere else. The dumps
-# live in the runner's temp directory and vanish with it, nothing is
-# uploaded as an artifact, and the log says only which tables matched,
-# not how many rows they hold, because this repository's logs are
-# public. Production is only read; everything written goes to the
-# throwaway Postgres beside the job.
+# Production is read through the read-only backup login, the same one
+# the daily backup uses, so the drill cannot change production even by
+# mistake. Production rows pass through this runner and nowhere else.
+# The dumps are readable only by the runner's user, are deleted when the
+# job ends, and nothing is uploaded as an artifact. The log says only
+# which tables matched, not how many rows they hold, because this
+# repository's logs are public. Everything written goes to the throwaway
+# Postgres beside the job.
 on:
   workflow_dispatch:
 
@@ -38,11 +39,12 @@ jobs:
           --health-retries 10
     env:
       SCRATCH_DATABASE_URL: postgresql+psycopg://drill:drill@localhost:5432/drill
+      PYTHON_DOTENV_DISABLED: '1'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
         with:
           enable-cache: true
 
@@ -50,34 +52,42 @@ jobs:
         run: uv sync --locked
 
       # GitHub masks a secret only where its whole value appears. A
-      # connection error quotes the host on its own, so each part is
-      # masked separately before anything connects.
+      # connection error quotes the host, the user or the database on its
+      # own, and may quote the password decoded, so each part is masked
+      # separately, in both forms, before anything connects.
       - name: Mask production connection details
         run: |
           if [ -z "$DATABASE_URL" ]; then
-            echo "PRODUCTION_DATABASE_URL is not set" >&2
+            echo "BACKUP_DATABASE_URL (the read-only backup login) is not set" >&2
             exit 1
           fi
           python3 - <<'EOF'
           import os
-          from urllib.parse import urlsplit
+          from urllib.parse import unquote, urlsplit
 
-          url = urlsplit(os.environ["DATABASE_URL"])
-          for part in (url.hostname, url.username, url.password):
+          try:
+              url = urlsplit(os.environ["DATABASE_URL"])
+              parts = (url.hostname, url.username, url.password, url.path.removeprefix("/"))
+          except ValueError:
+              raise SystemExit("BACKUP_DATABASE_URL is invalid.") from None
+          for part in parts:
               if part:
-                  print(f"::add-mask::{part}")
+                  for value in dict.fromkeys((part, unquote(part))):
+                      escaped = value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+                      print(f"::add-mask::{escaped}")
           EOF
         env:
-          DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
+          DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
 
       - name: Back up production
         run: |
+          umask 077
           if ! uv run python scripts/backup_db.py --out "$RUNNER_TEMP/production.json" > /dev/null 2>&1; then
             echo "Production backup failed." >&2
             exit 1
           fi
         env:
-          DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
+          DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
 
       - name: Build an empty database from the migrations
         run: uv run alembic upgrade head
@@ -89,6 +99,7 @@ jobs:
       # the log. To see why it failed, reproduce it against the dev branch.
       - name: Restore the backup and dump it again
         run: |
+          umask 077
           if ! uv run python scripts/restore_db.py "$RUNNER_TEMP/production.json" --yes > /dev/null 2>&1; then
             echo "The restore failed. Its output is withheld because it quotes production rows." >&2
             exit 1
@@ -106,3 +117,7 @@ jobs:
             echo "Backup comparison failed." >&2
             exit 1
           fi
+
+      - name: Delete the dumps
+        if: always()
+        run: rm -f -- "$RUNNER_TEMP/production.json" "$RUNNER_TEMP/restored.json"

@@ -479,7 +479,7 @@ def test_notice_command_start_failure_prints_only_the_fixed_diagnostic(
         (
             "restore-drill",
             "Mask production connection details",
-            "PRODUCTION_DATABASE_URL",
+            "BACKUP_DATABASE_URL",
             ("Back up production",),
             "fictional-password",
             ("fictional-password",),
@@ -513,7 +513,7 @@ def test_database_connection_parts_are_masked_before_use(
         "::add-mask::fictional-host.invalid",
         "::add-mask::fictional-user",
         *(f"::add-mask::{part}" for part in password_masks),
-        *(["::add-mask::fixture"] if workflow == "ci" else []),
+        "::add-mask::fixture",
     ]
 
 
@@ -780,3 +780,26 @@ def test_failed_docker_smoke_keeps_the_synthetic_exception_traceback(
     assert result.returncode == 0, result.stderr
     assert "Traceback (most recent call last)" in result.stdout
     assert "ValueError: fictional-person-name Ufictional-line-id" in result.stdout
+
+
+def test_only_the_listed_steps_hold_the_production_owner_credential() -> None:
+    # Reading production needs only the read-only backup login. The owner
+    # credential is for the migration and for the two jobs that record
+    # which notices they sent; any other step asking for it fails here.
+    holders = sorted(
+        (path.stem, name)
+        for path in WORKFLOWS.glob("*.yml")
+        for name, step in _steps(path.stem).items()
+        if "secrets.PRODUCTION_DATABASE_URL" in json.dumps(step)
+    )
+    mentions = sum(
+        path.read_text(encoding="utf-8").count("secrets.PRODUCTION_DATABASE_URL")
+        for path in WORKFLOWS.glob("*.yml")
+    )
+
+    assert holders == [
+        ("ci", "Migrate production"),
+        ("deadline-notices", "Send deadline notices"),
+        ("reminders", "Send join request digests"),
+    ]
+    assert mentions == len(holders)
