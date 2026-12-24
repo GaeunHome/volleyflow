@@ -15,9 +15,9 @@ from typing import Any
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import create_engine, text
 from sqlalchemy.exc import DBAPIError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from tests.api.factories import (
     auth_headers,
@@ -28,6 +28,7 @@ from tests.api.factories import (
 )
 from volleyflow.api import line_webhook
 from volleyflow.assistant import replies
+from volleyflow.db.engine import database_url
 from volleyflow.db.models import PlayerRow
 
 SECRET = "test-channel-secret"
@@ -270,15 +271,19 @@ def test_the_database_refuses_a_write_while_a_message_is_answered() -> None:
 
 
 @pytest.mark.postgres
-def test_the_connection_can_write_again_after_a_message() -> None:
-    # The pool hands the same connection to the next request.
-    with line_webhook._reading() as db:
-        db.scalar(select(1))
-        used = db.connection().connection.driver_connection
-    with line_webhook.get_session() as db:
-        assert db.connection().connection.driver_connection is used
-        player = PlayerRow(name="寫入後還原")
-        db.add(player)
-        db.flush()
-        assert player.id is not None
-        db.rollback()
+def test_the_connection_can_write_again_after_a_message(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A pool of one, so the next request has to be given the same connection.
+    engine = create_engine(database_url(), pool_size=1, max_overflow=0)
+    monkeypatch.setattr(line_webhook, "get_session", sessionmaker(bind=engine))
+    try:
+        with line_webhook._reading() as db:
+            assert db.scalar(text("SHOW transaction_read_only")) == "on"
+        with line_webhook.get_session() as db:
+            assert db.scalar(text("SHOW transaction_read_only")) == "off"
+            db.add(PlayerRow(name="寫入後還原"))
+            db.flush()
+            db.rollback()
+    finally:
+        engine.dispose()
