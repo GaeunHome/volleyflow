@@ -4,7 +4,7 @@
 //
 //     uv run python scripts/build_demo.py build/demo
 //     uv run python -m http.server 5600 --directory build/demo
-//     node tests/visual/demo.js
+//     node tests/visual/demo.js             (or give the published address)
 //
 // Needs no server, database or seed data of ours, only the internet: Python
 // itself comes from a CDN. BROWSER=webkit runs it in Safari's engine.
@@ -13,7 +13,12 @@ const playwright = require("playwright");
 
 const URL_ = process.argv[2] || "http://localhost:5600/";
 const ENGINE = process.env.BROWSER || "chromium";
-const EXPECTED_HOSTS = /^(localhost|cdn\.jsdelivr\.net|fonts\.(googleapis|gstatic)\.com)$/;
+const EXPECTED_HOSTS = [
+  new URL(URL_).hostname,
+  "cdn.jsdelivr.net",
+  "fonts.googleapis.com",
+  "fonts.gstatic.com",
+];
 
 const problems = [];
 function check(name, passed, detail) {
@@ -34,7 +39,7 @@ function watch(page) {
   page.on("pageerror", (e) => problems.push(`JS: ${String(e).slice(0, 200)}`));
   page.on("request", (request) => {
     const url = new URL(request.url());
-    if (url.protocol.startsWith("http") && !EXPECTED_HOSTS.test(url.hostname)) {
+    if (url.protocol.startsWith("http") && !EXPECTED_HOSTS.includes(url.hostname)) {
       problems.push(`reached ${url.hostname}`);
     }
   });
