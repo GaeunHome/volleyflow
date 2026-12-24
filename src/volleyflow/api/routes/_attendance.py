@@ -29,7 +29,6 @@ from volleyflow.api.routes._people import (
     _require_club_access,
     _require_organizer,
     _runs_club,
-    _today_in_taiwan,
 )
 from volleyflow.db.models import (
     PLAYING,
@@ -207,8 +206,10 @@ def _within_change_deadline(game: GameRow, season: SeasonRow) -> bool:
     return _now_in_taiwan() < _deadline_at(game, season)
 
 
-def _require_season_open(season: SeasonRow) -> None:
-    """Refuses any change to a settled season.
+def _require_roster_open(game: GameRow, season: SeasonRow) -> None:
+    """Refuses any change to a settled season's rosters, or to those of a
+    called-off game: everybody has been told it is off and what it
+    costs them.
 
     Kept separate from _require_within_change_deadline because the
     organizer is exempt from the deadline but not from this.
@@ -218,6 +219,22 @@ def _require_season_open(season: SeasonRow) -> None:
             status.HTTP_400_BAD_REQUEST,
             "Season is already settled",
         )
+    if game.status != GameStatus.SCHEDULED:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "This game is cancelled, so its roster cannot change",
+        )
+
+
+def _has_started(game: GameRow, season: SeasonRow) -> bool:
+    """Whether it is too late for anybody new to turn up and play. A game
+    with no start time counts as started once its day is over.
+    """
+    start = game.start_time or season.game_start_time
+    now = _now_in_taiwan()
+    if start is None:
+        return now.date() > game.date
+    return now >= datetime.combine(game.date, start)
 
 
 def _require_within_change_deadline(
@@ -439,13 +456,20 @@ def _promote_entry(db: Session, entry: DropInRow) -> DropInRow:
     return entry
 
 
-def _promote_from_waitlist(db: Session, game_id: int) -> int | None:
+def _promote_from_waitlist(db: Session, game: GameRow, season: SeasonRow) -> int | None:
     """Promotes the earliest-queued person for this game. Returns their
     player id, or None if nobody was waiting.
+
+    Nobody is promoted once the game has started: a place opened by
+    correcting the record afterwards is not one anybody can still fill,
+    and they would be charged for a night they did not play. The
+    organizer can still put somebody on court by name.
     """
+    if _has_started(game, season):
+        return None
     entry = (
         db.query(DropInRow)
-        .filter(DropInRow.game_id == game_id, DropInRow.queued())
+        .filter(DropInRow.game_id == game.id, DropInRow.queued())
         .order_by(DropInRow.queued_at, DropInRow.id)
         .first()
     )
@@ -457,17 +481,15 @@ def _promote_from_waitlist(db: Session, game_id: int) -> int | None:
 def _offer_freed_slots_to_the_queue(
     db: Session, season: SeasonRow, games: list[GameRow]
 ) -> list[tuple[int, int]]:
-    """Offers the queue the places freed at every future game when
+    """Offers the queue the places freed at every game still to come when
     somebody is taken off the roster, earliest queued first.
 
     Whoever is promoted joins that one game as a drop-in; they do not
-    take the fixed place. Games already played are skipped, so nobody
-    is charged for a night they did not attend. Returns (game_id,
-    player_id) pairs, so each person can be told which night is
-    theirs. The caller locks the games before changing capacity or the roster.
+    take the fixed place. Returns (game_id, player_id) pairs, so each
+    person can be told which night is theirs. The caller locks the
+    games before changing capacity or the roster.
     """
     promoted: list[tuple[int, int]] = []
-    today = _today_in_taiwan()
     queued_game_ids = {
         game_id
         for (game_id,) in db.query(DropInRow.game_id)
@@ -476,15 +498,11 @@ def _offer_freed_slots_to_the_queue(
         .distinct()
     }
     for game in sorted(games, key=lambda game: game.date):
-        if (
-            game.id not in queued_game_ids
-            or game.status != GameStatus.SCHEDULED
-            or game.date < today
-        ):
+        if game.id not in queued_game_ids or game.status != GameStatus.SCHEDULED:
             continue
-        # Keep offering until the court is full or the queue is empty.
+        # Keep offering until the court is full or nobody can be promoted.
         while _has_open_slot(db, game, season):
-            player_id = _promote_from_waitlist(db, game.id)
+            player_id = _promote_from_waitlist(db, game, season)
             if player_id is None:
                 break
             db.flush()
@@ -661,6 +679,21 @@ def _restore_retired_absences(db: Session, season: SeasonRow, player_id: int) ->
         db.flush()
 
 
+def _still_needs_cover(db: Session, absence_id: int | None) -> bool:
+    """Whether this absence still stands and nobody on court is its 代打."""
+    if absence_id is None:
+        return False
+    absence = db.get(AbsenceRow, absence_id)
+    if absence is None or absence.cancelled_at is not None:
+        return False
+    return (
+        db.query(DropInRow.id)
+        .filter(DropInRow.covers_absence_id == absence_id, DropInRow.playing())
+        .first()
+        is None
+    )
+
+
 def _restore_absorbed_drop_ins(
     db: Session, season: SeasonRow, player_id: int, away_from: set[int] | None = None
 ) -> None:
@@ -671,6 +704,8 @@ def _restore_absorbed_drop_ins(
     Only rows marked `absorbed_at` are touched. Games in `away_from`
     (where they had taken leave as a member) stay cancelled. Capacity
     is not rechecked: this restores nights that were already theirs.
+    They are somebody's 代打 again only if that leave still stands and
+    nobody else has been named for it since.
     """
     game_ids = [
         row.id for row in db.query(GameRow).filter(GameRow.season_id == season.id).all()
@@ -707,6 +742,8 @@ def _restore_absorbed_drop_ins(
         game_id = int(drop_in.game_id)
         if game_id in skip or game_id in taken:
             continue
+        if not _still_needs_cover(db, drop_in.covers_absence_id):
+            drop_in.covers_absence_id = None
         drop_in.cancelled_at = None
         taken.add(game_id)
         restored = True

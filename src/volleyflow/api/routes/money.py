@@ -26,7 +26,7 @@ from volleyflow.api.routes._locks import (
     _lock_game,
     _lock_season,
 )
-from volleyflow.api.routes._money import _counts_up_to, _drop_in_share, _seasons_up_to
+from volleyflow.api.routes._money import _counts_up_to, _night_prices, _seasons_up_to
 from volleyflow.api.routes._people import (
     _get_club_or_404,
     _get_player_or_404,
@@ -288,7 +288,7 @@ def _drop_in_nights(
     ):
         charged = drop_in.charged_amount
         if charged is None:
-            charged = _drop_in_share(db, season, drop_in.game_id)
+            charged = _night_prices(db, season)[drop_in.game_id]
         nights.setdefault(drop_in.player_id, []).append(
             DropInNightOut(
                 game_id=drop_in.game_id,

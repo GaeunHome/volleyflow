@@ -80,11 +80,11 @@ re-prices the other fixed members.
 
 A correction must not rewrite who could physically have been on court:
 
-- If an already-played game was full and the added person did not already
-  occupy a drop-in slot, the correction records that person as absent for
-  that game. The normal coverage rule then decides whether that absence
-  earns a refund.
-- Fixed members have priority on today and future games. If adding one
+- If a game that has already started was full and the added person did not
+  already occupy a drop-in slot, the correction records that person as
+  absent for that game. The normal coverage rule then decides whether
+  that absence earns a refund.
+- Fixed members have priority on games still to come. If adding one
   would overfill a game, the most recently confirmed drop-in is moved
   back to the waitlist at their original signup time and their drop-in
   fee is reversed. A player who already occupies a drop-in slot on that
@@ -322,16 +322,22 @@ season fees are charged up front (see "Ledger" below), marking a game
 `CANCELLED_REFUNDED` lowers every current member's `billable_games` by
 one and writes a `+share_per_game` adjustment entry to each of their
 ledgers — the organizer chooses this over `CANCELLED_UNREFUNDED`
-specifically to give that credit back. Already-recorded absence and
-drop-in rows for that game are otherwise untouched; the refund rule
-simply ignores `CANCELLED_REFUNDED` games when totaling covered absences.
+specifically to give that credit back. Every confirmed drop-in's fee for
+that night comes off in the same step, with an adjustment entry that
+brings it to zero: the venue returned the money, so nobody pays for it.
+One who had already paid is owed it back. The absence and drop-in rows
+stay as a record; the refund rule ignores `CANCELLED_REFUNDED` games when
+totaling covered absences.
 
-`CANCELLED_UNREFUNDED` needs no special-case code. It stays billable,
-nobody attends, so no drop-in covers it, so by the refund rule nobody is
-refunded. Everyone pays as normal, which is the intended outcome.
+`CANCELLED_UNREFUNDED` needs no special-case code. The court was paid
+for, so the night stays billable with the roster it had when it was
+called off: members and confirmed drop-ins pay as normal, and an absence
+a drop-in was covering is still refunded, with that drop-in's fee. A
+later change to the price moves both together, as on any other night.
 
-`CANCELLED_REFUNDED` games ignore any absence or signup records attached
-to them.
+Once a game is called off, its roster is closed: no signup, leave,
+substitute or cancellation is accepted for it. Everybody expected there
+has been told it is off and whether it costs them anything.
 
 ### Venue refund amount
 

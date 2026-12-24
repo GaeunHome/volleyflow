@@ -17,6 +17,7 @@ from volleyflow.api.routes._attendance import (
     _close_absences_of_former_member,
     _displace_latest_drop_in,
     _games_with_no_room,
+    _has_started,
     _offer_freed_slots_to_the_queue,
     _restore_absorbed_drop_ins,
     _restore_retired_absences,
@@ -32,7 +33,6 @@ from volleyflow.api.routes._people import (
     _get_or_create_player,
     _now,
     _require_organizer,
-    _today_in_taiwan,
     get_current_player,
 )
 from volleyflow.api.schemas import (
@@ -104,8 +104,8 @@ def add_member(
         )
 
     # A full game needs a slot handed back before this member is added: at a
-    # future game the latest drop-in yields it; at a past game the new
-    # member is recorded away, so history gains nobody. Games where they
+    # game still to come the latest drop-in yields it; at one that has
+    # started the new member is recorded away, so history gains nobody. Games where they
     # already hold a signup (absorbed below), or where rejoining restores
     # their leave (_restore_retired_absences), need neither: they add nobody
     # to the court there.
@@ -130,12 +130,11 @@ def add_member(
         if game.id not in signed_up_for and game.id not in away_again
     ]
 
-    # A correction after the game must not add a person to that night's
+    # A correction after the start must not add a person to that night's
     # court: if it was full, the new member is recorded away. Their season
     # fee is still correct, and the coverage rules decide any refund.
-    today = _today_in_taiwan()
-    past_full_games = [game for game in would_add_a_body if game.date < today]
-    future_full_games = [game for game in would_add_a_body if game.date >= today]
+    past_full_games = [g for g in would_add_a_body if _has_started(g, season)]
+    future_full_games = [g for g in would_add_a_body if not _has_started(g, season)]
     displaced: list[tuple[int, date, int]] = []
     for game in future_full_games:
         displaced_player_id = _displace_latest_drop_in(db, game, season)

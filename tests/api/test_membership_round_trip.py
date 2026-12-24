@@ -148,3 +148,92 @@ def test_going_on_and_off_the_roster_twice_lands_in_the_same_place(
         "confirmed_drop_ins"
     ]
     assert [p["player_name"] for p in playing] == ["Carol"]
+
+
+def test_a_substitute_back_from_the_roster_no_longer_stands_in_for_a_returned_member(
+    client: TestClient,
+) -> None:
+    # Sam stands in for Alice, becomes a fixed member, Alice takes her leave
+    # back, and Sam leaves the roster again. Sam's signup returns, but there
+    # is no absence left for it to cover: a link to the withdrawn one would
+    # hide Sam from the count of who fills Bob's place.
+    season = start_season(
+        client, member_names=["Alice", "Bob"], capacity=3, game_dates=["2031-08-19"]
+    )
+    game_id = season["games"][0]["id"]
+    leave = client.post(
+        "/absences",
+        json={
+            "player_name": "Alice",
+            "game_id": game_id,
+            "substitute": {"player_name": "Sam"},
+        },
+    ).json()
+    members = f"/seasons/{season['id']}/members"
+    sam = client.post(members, json={"player_name": "Sam"}).json()
+    client.post(f"/absences/{leave['id']}/cancel")
+    client.delete(f"{members}/{sam['id']}")
+
+    bobs = client.post(
+        "/absences", json={"player_name": "Bob", "game_id": game_id}
+    ).json()
+
+    game = client.get(f"/seasons/{season['id']}").json()["games"][0]
+    assert [a["filled_by"] for a in game["absences"]] == ["Sam"]
+    client.post(members, json={"player_name": "Rae"})
+    client.post(f"/absences/{bobs['id']}/cancel")
+    game = client.get(f"/seasons/{season['id']}").json()["games"][0]
+    assert game["confirmed_drop_ins"] == []
+
+
+def test_a_substitute_back_from_the_roster_does_not_double_up_on_an_absence(
+    client: TestClient,
+) -> None:
+    # While Sam was a fixed member, Alice named somebody else. Only one
+    # person can be her 代打, so Sam comes back as an ordinary drop-in and
+    # covers whoever else is away.
+    season = start_season(
+        client, member_names=["Alice", "Bob"], capacity=4, game_dates=["2031-08-19"]
+    )
+    game_id = season["games"][0]["id"]
+    leave = client.post(
+        "/absences",
+        json={
+            "player_name": "Alice",
+            "game_id": game_id,
+            "substitute": {"player_name": "Sam"},
+        },
+    ).json()
+    members = f"/seasons/{season['id']}/members"
+    sam = client.post(members, json={"player_name": "Sam"}).json()
+    client.put(f"/absences/{leave['id']}/substitute", json={"player_name": "Tess"})
+    client.delete(f"{members}/{sam['id']}")
+
+    client.post("/absences", json={"player_name": "Bob", "game_id": game_id})
+
+    game = client.get(f"/seasons/{season['id']}").json()["games"][0]
+    filled = {a["player_name"]: a["filled_by"] for a in game["absences"]}
+    assert filled == {"Alice": "Tess", "Bob": "Sam"}
+
+
+def test_a_substitute_back_from_the_roster_stands_in_again_while_still_needed(
+    client: TestClient,
+) -> None:
+    season = start_season(
+        client, member_names=["Alice", "Bob"], capacity=3, game_dates=["2031-08-19"]
+    )
+    client.post(
+        "/absences",
+        json={
+            "player_name": "Alice",
+            "game_id": season["games"][0]["id"],
+            "substitute": {"player_name": "Sam"},
+        },
+    )
+    members = f"/seasons/{season['id']}/members"
+    sam = client.post(members, json={"player_name": "Sam"}).json()
+
+    client.delete(f"{members}/{sam['id']}")
+
+    game = client.get(f"/seasons/{season['id']}").json()["games"][0]
+    assert [a["covered_by"] for a in game["absences"]] == ["Sam"]

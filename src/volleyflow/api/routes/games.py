@@ -69,9 +69,9 @@ def cancel_game(
 ) -> GameOut:
     """Calls off one scheduled game. `refunded=True`
     (CANCELLED_REFUNDED): the venue returned the cost, so every member
-    is credited that game's share. `refunded=False`
-    (CANCELLED_UNREFUNDED): nobody's charge changes. Absences and
-    signups for the game stay; billing ignores refunded games. See
+    is credited that game's share and every drop-in what they were
+    charged. `refunded=False` (CANCELLED_UNREFUNDED): nobody's charge
+    changes. Absences and signups for the game stay. See
     docs/billing-rules.md "Game cancellation".
     """
     game, season = _lock_game_for_organizer(db, game_id, current_player)

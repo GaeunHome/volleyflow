@@ -19,8 +19,8 @@ from volleyflow.api.routes._attendance import (
     _reject_if_already_playing,
     _release_whoever_is_covering,
     _require_may_cancel_drop_in,
+    _require_roster_open,
     _require_season_member,
-    _require_season_open,
     _require_within_change_deadline,
 )
 from volleyflow.api.routes._audit import _audit_attendance
@@ -108,7 +108,7 @@ def _require_may_change_leave(
     current_player: PlayerRow,
 ) -> None:
     _require_self_or_organizer(db, season.club_id, current_player, target_player_id)
-    _require_season_open(season)
+    _require_roster_open(game, season)
     _require_within_change_deadline(db, game, season, current_player)
 
 
@@ -117,7 +117,7 @@ def _require_may_sign_up_for_game(
 ) -> None:
     _require_club_access(db, season.club_id, current_player)
     _require_may_sign_up_by_name(db, season.club_id, current_player, name)
-    _require_season_open(season)
+    _require_roster_open(game, season)
     _require_within_change_deadline(db, game, season, current_player)
 
 
@@ -129,7 +129,7 @@ def _require_may_cancel_signup(
     current_player: PlayerRow,
 ) -> None:
     _require_may_cancel_drop_in(db, drop_in, season, current_player)
-    _require_season_open(season)
+    _require_roster_open(game, season)
     _require_within_change_deadline(db, game, season, current_player)
 
 
@@ -194,7 +194,7 @@ def record_absence(
             displaced_player_id=displaced,
         )
     else:
-        promoted = _promote_from_waitlist(db, game.id)
+        promoted = _promote_from_waitlist(db, game, season)
         _audit_attendance(db, current_player, "promoted", game, season, promoted)
 
     db.commit()
@@ -299,7 +299,7 @@ def set_substitute(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "This absence was cancelled")
 
     _require_self_or_organizer(db, season.club_id, current_player, absence.player_id)
-    _require_season_open(season)
+    _require_roster_open(game, season)
 
     drop_in, displaced_player_id, player = _name_substitute(
         db, absence, game, season, current_player, payload
@@ -501,12 +501,12 @@ def sign_up_several(
     for entry in payload.people:
         target = _find_batch_player(db, season.club_id, entry)
         _require_may_sign_up(db, season.club_id, current_player, target)
-    _require_season_open(season)
+    _require_roster_open(game, season)
     _require_within_change_deadline(db, game, season, current_player)
 
     game = _lock_game(db, game, season)
     _require_club_access(db, season.club_id, current_player)
-    _require_season_open(season)
+    _require_roster_open(game, season)
     _require_within_change_deadline(db, game, season, current_player)
 
     try:
@@ -645,7 +645,7 @@ def _require_may_leave_waitlist(
     # An active member may take a guest they queued back out.
     if entry.brought_by_player_id != player.id:
         _require_self_or_organizer(db, season.club_id, player, entry.player_id)
-    _require_season_open(season)
+    _require_roster_open(game, season)
     _require_within_change_deadline(db, game, season, player)
 
 
@@ -676,7 +676,7 @@ def promote_from_waitlist(
             status.HTTP_404_NOT_FOUND, f"No waitlist entry with id {entry_id}"
         )
     _require_organizer(db, season.club_id, current_player)
-    _require_season_open(season)
+    _require_roster_open(game, season)
 
     replaced_player_id: int | None = None
     if payload.replacing_drop_in_id is not None:
@@ -770,7 +770,7 @@ def cancel_drop_in(
         season,
         drop_in.player_id,
     )
-    promoted = _promote_from_waitlist(db, drop_in.game_id)
+    promoted = _promote_from_waitlist(db, game, season)
     _audit_attendance(db, current_player, "promoted", game, season, promoted)
 
     db.commit()

@@ -297,22 +297,25 @@ def _counts_up_to(season_ids: list[int] | None) -> ColumnElement[bool]:
     return LedgerEntryRow.season_id.in_(season_ids) | LedgerEntryRow.season_id.is_(None)
 
 
-def _drop_in_share(db: Session, season_row: SeasonRow, game_id: int) -> Decimal:
-    """What one game costs one person; games can cost different amounts."""
+def _night_prices(db: Session, season_row: SeasonRow) -> dict[int, Decimal]:
+    """What each game of the season costs a drop-in, keyed by game id: that
+    game's share, or nothing when the venue gave the night back.
+    """
     game_rows = (
         db.query(GameRow)
         .filter(GameRow.season_id == season_row.id)
         .order_by(GameRow.date)
         .all()
     )
-    member_rows = (
-        db.query(PlayerRow)
-        .join(SeasonMemberRow, SeasonMemberRow.player_id == PlayerRow.id)
-        .filter(SeasonMemberRow.season_id == season_row.id)
-        .all()
-    )
-    season = season_from_rows(season_row, game_rows, member_rows)
-    return season_shares(season)[game_id]
+    shares = season_shares(season_from_rows(season_row, game_rows, []))
+    return {
+        game.id: (
+            Decimal("0")
+            if game.status == GameStatus.CANCELLED_REFUNDED
+            else shares[game.id]
+        )
+        for game in game_rows
+    }
 
 
 def _record_drop_in_charge(
@@ -329,9 +332,9 @@ def _record_drop_in_charge(
     if reverse:
         share = drop_in.charged_amount
         if share is None:
-            share = _drop_in_share(db, season_row, drop_in.game_id)
+            share = _night_prices(db, season_row)[drop_in.game_id]
     else:
-        share = _drop_in_share(db, season_row, drop_in.game_id)
+        share = _night_prices(db, season_row)[drop_in.game_id]
         drop_in.charged_amount = share
     db.add(
         LedgerEntryRow(
@@ -531,9 +534,10 @@ def _sync_drop_in_charges(db: Session, season_row: SeasonRow) -> None:
     """Brings every confirmed drop-in's charge to what their night costs
     now, with one adjustment entry each and never an edit.
 
-    A drop-in pays for the night they play at that night's price, and an
-    absence they cover is refunded at the same price, so the two must
-    move together.
+    A drop-in pays for their night at that night's price, and an absence
+    they cover is refunded at the same price, so the two must move
+    together, on a called-off night too. One the venue gave back costs
+    them nothing.
     """
     now = _now()
     for drop_in, share in _stale_drop_in_charges(db, season_row):
@@ -557,26 +561,15 @@ def _stale_drop_in_charges(
 ) -> list[tuple[DropInRow, Decimal]]:
     """Each confirmed drop-in whose charge is not their night's current
     price, with that price. Reads only.
-
-    Cancelled games are left out: what a called-off night costs a
-    drop-in is not a price.
     """
-    game_rows = db.query(GameRow).filter(GameRow.season_id == season_row.id).all()
-    member_rows = (
-        db.query(PlayerRow)
-        .join(SeasonMemberRow, SeasonMemberRow.player_id == PlayerRow.id)
-        .filter(SeasonMemberRow.season_id == season_row.id)
-        .all()
-    )
-    shares = season_shares(season_from_rows(season_row, game_rows, member_rows))
-    scheduled = [g.id for g in game_rows if g.status == GameStatus.SCHEDULED]
+    prices = _night_prices(db, season_row)
     return [
-        (drop_in, shares[drop_in.game_id])
+        (drop_in, prices[drop_in.game_id])
         for drop_in in db.query(DropInRow)
-        .filter(DropInRow.game_id.in_(scheduled), DropInRow.playing())
+        .filter(DropInRow.game_id.in_(prices), DropInRow.playing())
         .order_by(DropInRow.id)
         if drop_in.charged_amount is not None
-        and drop_in.charged_amount != shares[drop_in.game_id]
+        and drop_in.charged_amount != prices[drop_in.game_id]
     ]
 
 

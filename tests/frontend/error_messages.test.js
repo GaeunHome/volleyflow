@@ -123,6 +123,7 @@ const KNOWN_MESSAGES = [
   "That would make the season's venue cost negative — check the air-conditioning surcharge",
   "That would make the season's venue cost negative — check the amount against the season's total",
   "This game is cancelled, so it cannot be moved",
+  "This game is cancelled, so its roster cannot change",
   "This season already has a game on that date",
   "This settlement has already been undone",
   "Waiting for the organizer to approve you",

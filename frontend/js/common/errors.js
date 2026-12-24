@@ -89,6 +89,7 @@ const _API_ERROR_PATTERNS = [
   [/^This season already has a game on that date$/, () => "本季該日已有場次"],
   [/^That date has already been and gone$/, () => "那一天已經過了，請選之後的日期"],
   [/^This game is cancelled, so it cannot be moved$/, () => "本場已取消，無法編輯"],
+  [/^This game is cancelled, so its roster cannot change$/, () => "本場已取消，名單無法變更"],
   [/^Pick two different people to merge$/, () => "請選兩個不同的人合併"],
   [
     /^Only a name typed in by hand can be merged into someone else$/,
