@@ -180,8 +180,10 @@ async function loadLedger(seasonId) {
     // Started alongside the balances; the two are independent.
     const settlementReady = fetchSettlement(season);
     settlementRequest = settlementReady;
+    // A payment recorded while this read is out is newer than its answer.
+    const balancesAskedAt = localRevision();
     await loadBalances(season, (rows) => {
-      if (ledgerLoad.current(ticket)) applyBalances(rows);
+      if (ledgerLoad.current(ticket) && localRevision() === balancesAskedAt) applyBalances(rows);
     });
     if (!ledgerLoad.current(ticket)) return;
     // The page goes up without waiting for the settlement preview, which
@@ -636,7 +638,7 @@ function feeNoticeState(season, today) {
     .pop();
   if (recipients.length === 0) {
     return sent.length
-      ? { kind: "done", text: `已通知 <b>${sent.length}</b> 人・${sentTime(lastSent)}` }
+      ? { kind: "done", text: `已通知 <b>${sent.length}</b> 人・${stampTime(lastSent)}` }
       : { kind: "none" };
   }
   return {
@@ -645,11 +647,6 @@ function feeNoticeState(season, today) {
     recipients,
     withoutLine: owing.length - recipients.length,
   };
-}
-
-function sentTime(iso) {
-  const [day, time] = iso.split("T");
-  return `${monthDay(day)} ${time.slice(0, 5)}`;
 }
 
 function renderFeeNotice(state) {
@@ -806,9 +803,7 @@ function renderClosingTab(preview = closingPreview) {
     return;
   }
 
-  document.getElementById("closing-settled-at").textContent = season.settled_at
-    .slice(0, 16)
-    .replace("T", " ");
+  document.getElementById("closing-settled-at").textContent = stampTime(season.settled_at);
   // Up to this season, like everything on this tab.
   const kept = season.members.filter((m) => splitLedger(balanceOf(m.id)).due !== 0);
   document.getElementById("closing-all-clear").hidden = kept.length > 0;

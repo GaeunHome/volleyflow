@@ -71,7 +71,7 @@ test("somebody already sent it is never sent it again", () => {
   const state = api.feeNoticeState(season, TODAY);
 
   assert.equal(state.kind, "done", "nobody left to send to, so no button");
-  assert.match(state.text, /已通知 <b>1<\/b> 人・10\/1 14:30/);
+  assert.match(state.text, /已通知 <b>1<\/b> 人・10\/1 22:30/);
 });
 
 test("the button waits for the previous season to be settled", () => {

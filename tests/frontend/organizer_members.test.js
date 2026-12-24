@@ -19,7 +19,7 @@ function between(start, end) {
 test("a roster correction updates its lists without reloading the page", () => {
   const directCorrections = [
     between("async function promoteFromPool", "function guestTag"),
-    between("async function setGender", "async function linkToRosterEntry"),
+    between("async function setGender", "async function removeFromClub"),
     between("async function removeFromClub", "function canEditRoster"),
     between("async function addGuest", "async function removeMember"),
     between("async function removeMember"),

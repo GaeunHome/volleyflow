@@ -374,8 +374,8 @@ function addExtraName() {
   renderWizard();
 }
 
-function removeExtraName(name) {
-  extraNames = extraNames.filter((n) => n !== name);
+function removeExtraName(index) {
+  extraNames.splice(index, 1);
   renderWizard();
 }
 
@@ -523,8 +523,8 @@ function renderWizard() {
 
   document.getElementById("extra-names").innerHTML = extraNames
     .map(
-      (n) =>
-        `<span class="chip">${escapeHtml(n)}<button type="button" aria-label="移除" onclick="removeExtraName('${n.replace(/'/g, "\\'")}')">✕</button></span>`
+      (n, i) =>
+        `<span class="chip">${escapeHtml(n)}<button type="button" aria-label="移除" onclick="removeExtraName(${i})">✕</button></span>`
     )
     .join("");
 

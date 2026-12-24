@@ -583,41 +583,6 @@ async function setGender(playerId, gender) {
   }
 }
 
-/** Links a LINE account to the roster entry typed in for that person
- * earlier. The server never guesses this by name, so the organizer
- * decides.
- */
-async function linkToRosterEntry(linePlayerId) {
-  const guests = (currentSeason.members || []).filter((m) => !m.linked);
-  if (guests.length === 0) {
-    toast("本季名單上沒有標示訪客的人可以對應。");
-    return;
-  }
-  const options = guests.map((m, i) => `${i + 1}. ${m.name}`).join("\n");
-  const choice = prompt(`這個 LINE 帳號其實是名單上的誰？輸入編號：\n\n${options}`);
-  if (!choice) return;
-  const picked = guests[Number(choice) - 1];
-  if (!picked) {
-    toast("沒有這個編號");
-    return;
-  }
-  if (
-    !confirm(`確定「${picked.name}」就是這個 LINE 帳號嗎？
-
-合併後這個人的帳務紀錄會保留，之後他就能自己請假和報名。`)
-  ) {
-    return;
-  }
-  try {
-    await postJson(API_BASE, `/clubs/${currentClubId()}/players/${picked.id}/link`, {
-      line_player_id: linePlayerId,
-    });
-    reloadCurrentPage();
-  } catch (e) {
-    toast(`合併失敗：${e.message}`);
-  }
-}
-
 async function removeFromClub(playerId) {
   const member = currentPool.find((person) => person.id === playerId);
   if (!member || !canEditRoster() || rosterWrites.has(playerId)) return;

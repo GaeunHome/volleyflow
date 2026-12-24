@@ -16,6 +16,9 @@ let pickingClub = false;
 // Whether myClubs came from the server on this load: "no clubs" is only
 // worth acting on when the server said so.
 let myClubsAreCurrent = false;
+// Why the list could not be read, so an unanswered question is not shown
+// as "in no club".
+let myClubsFailure = null;
 let clubMembers = [];
 // People this viewer has brought before, for the quick picks; see
 // fetchMyGuests.
@@ -68,7 +71,8 @@ const identityReady = (async function initIdentity() {
     // visible only to its members.
     identityEl.textContent = "";
     document.getElementById("name-row").hidden = true;
-    return null;
+    // null and false read differently; see signInFailureHtml.
+    return identified;
   }
   myPlayerId = identified.id;
   document.getElementById("name-row").hidden = true;
@@ -106,6 +110,10 @@ identityReady.then((identified) => {
   }
   if (pendingInviteToken) {
     renderInviteScreen();
+    return;
+  }
+  if (myClubsFailure) {
+    showPageError(document.getElementById("hero-wrap"), myClubsFailure.message);
     return;
   }
   // Asked to join and not let in yet: that club is all there is to show.
@@ -377,6 +385,7 @@ function renderNoSeason() {
  * can be listed is the one an invite link names.
  */
 async function refreshMyClubs() {
+  myClubsFailure = null;
   if (!myPlayerId) {
     myClubs = [];
     allClubs = [];
@@ -400,6 +409,7 @@ async function refreshMyClubs() {
     myClubs = [];
     allClubs = [];
     myClubsAreCurrent = false;
+    myClubsFailure = e;
   }
 
   // An invite counts only for a club the viewer is not in; their own
@@ -608,7 +618,9 @@ async function loadSeason(seasonId) {
       headers: authHeader(),
     });
   } catch (e) {
-    if (seasonLoad.current(ticket)) errorEl.textContent = `連不上伺服器：${e.message}`;
+    if (!seasonLoad.current(ticket)) return;
+    if (currentSeason) errorEl.textContent = `連不上伺服器：${e.message}`;
+    else showPageError(document.getElementById("hero-wrap"), e.message);
   }
 
   function render(season) {
@@ -1411,7 +1423,8 @@ function openLedger() {
 function renderRefundEstimate() {
   const box = document.getElementById("lg-estimate");
   const me = playerName();
-  if (!currentSeason || !me) {
+  // Once settled, the refund is in the ledger and in the lines above.
+  if (!currentSeason || !me || currentSeason.settled_at) {
     box.hidden = true;
     return;
   }

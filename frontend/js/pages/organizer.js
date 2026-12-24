@@ -86,7 +86,9 @@ async function loadDashboard(seasonId) {
       headers: authHeader(),
     });
   } catch (e) {
-    errorEl.textContent = `連不上伺服器：${e.message}`;
+    if (!dashboardLoad.current(ticket)) return;
+    if (currentSeason) errorEl.textContent = `連不上伺服器：${e.message}`;
+    else showPageError(document.getElementById("hero-wrap"), e.message);
   }
 
   function render(season) {

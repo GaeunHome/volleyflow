@@ -186,6 +186,8 @@ function pageScript(page) {
 function load(page, options = {}) {
   const knobs = installGlobals();
   if (options.blockStorage) blockStorage();
+  // Anything else the page must find in place as its script runs.
+  if (options.before) options.before(knobs);
   // A page reads its query string while its script is being evaluated
   // (member.html takes ?invite= that way), so it has to be in place
   // before the script runs, not set afterwards.
