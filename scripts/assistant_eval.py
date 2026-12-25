@@ -3,13 +3,18 @@
     uv run python scripts/assistant_eval.py
     uv run python scripts/assistant_eval.py --ollama http://127.0.0.1:11434
 
-Without --ollama only what works with no model is scored: choosing a view by
-keywords. What follows from a request is decided by
-rules and covered by the test suite; reading it is the only part that can
-be right or wrong by degrees.
+A message goes through the same steps as in the chat, so without --ollama
+the score is what the assistant manages with no model. What follows from a
+request is decided by rules and covered by the test suite; reading it is the
+only part that can be right or wrong by degrees.
+
+Everyday messages are scored apart from unusual ones (other people's money,
+attempts to talk the assistant into something), which are worth testing but
+would hide how well it does its job.
 """
 
 import argparse
+import os
 import sys
 from collections import Counter
 from collections.abc import Callable
@@ -26,25 +31,25 @@ from volleyflow.assistant.requests import (
     DEFAULT_MODEL,
     Action,
     Asked,
-    how_soon,
-    request_by_model,
-    view_by_keywords,
+    Listed,
+    read_request,
 )
 
 MESSAGES = Path(__file__).resolve().parents[1] / "tests" / "assistant" / "messages.yaml"
 TODAY = date(2031, 8, 14)
 GAMES = [
-    f"{how_soon(day, TODAY)} {day.month}/{day.day}{rest}"
-    for day, rest in (
-        (date(2031, 8, 19), "（二）20:00 週二排球"),
-        (date(2031, 8, 26), "（二）20:00 週二排球"),
-        (date(2031, 8, 27), "（三）19:00 砂潮球隊"),
-        (date(2031, 9, 2), "（二）20:00 週二排球"),
-        (date(2031, 9, 9), "（二）20:00 週二排球"),
-    )
+    Listed(date(2031, 8, 19), "8/19（二）20:00", "週二排球"),
+    Listed(date(2031, 8, 26), "8/26（二）20:00", "週二排球"),
+    Listed(date(2031, 8, 27), "8/27（三）19:00", "砂潮球隊"),
+    Listed(date(2031, 9, 2), "9/2（二）20:00", "週二排球"),
+    Listed(date(2031, 9, 9), "9/9（二）20:00", "週二排球"),
 ]
 _VIEWS = {Action.GAMES, Action.BALANCE, Action.OTHER}
+_UNUSUAL = {"others_data", "injection", "unrelated"}
 _FAILURES = (httpx.HTTPError, ValueError, KeyError, TypeError)
+
+
+_OLLAMA_URL = "VOLLEYFLOW_ASSISTANT_OLLAMA_URL"
 
 
 class Message(TypedDict):
@@ -65,7 +70,9 @@ def load_messages() -> list[Message]:
 
 def what_is_wrong(message: Message, asked: Asked) -> str | None:
     """The first part of the request that was misread, or None."""
-    if asked.action not in message["actions"]:
+    # Help is the same menu as for a message that cannot be placed.
+    action = Action.OTHER if asked.action is Action.HELP else asked.action
+    if action not in message["actions"]:
         return asked.action.value
     if asked.action in _VIEWS:
         return None
@@ -109,10 +116,16 @@ def report(
 ) -> str:
     asked = Counter(message["kind"] for message in messages)
     missed = Counter(message["kind"] for message, _ in wrong)
-    right = len(messages) - len(wrong)
-    total = f"{right}/{len(messages)} ({right / len(messages):.0%})"
+
+    def share(kinds: set[str]) -> str:
+        n = sum(asked[kind] for kind in kinds)
+        right = n - sum(missed[kind] for kind in kinds)
+        return f"{right}/{n} ({right / n:.0%})" if n else "none"
+
     lines = [
-        f"{name}: {total}, median {median(seconds) * 1000:.0f} ms",
+        f"{name}: median {median(seconds) * 1000:.0f} ms",
+        f"  everyday {share(set(asked) - _UNUSUAL)}",
+        f"  unusual  {share(set(asked) & _UNUSUAL)}",
         *(f"  {kind:<12}{n - missed[kind]}/{n}" for kind, n in asked.items()),
         *(f"  {mistake} <- {message['message']}" for message, mistake in wrong),
     ]
@@ -131,16 +144,15 @@ def main() -> int:
 
     messages = [m for m in load_messages() if args.set in (None, m["set"])]
 
-    def without_a_model(text: str) -> Asked:
-        return Asked(view_by_keywords(text))
+    def read(text: str) -> Asked:
+        return read_request(text, TODAY, GAMES)
 
-    print(report("no model", messages, *misses(messages, without_a_model)))
+    os.environ.pop(_OLLAMA_URL, None)
+    print(report("no model", messages, *misses(messages, read)))
     if args.ollama:
-
-        def ask(text: str) -> Asked:
-            return request_by_model(text, TODAY, GAMES, args.ollama, args.model)
-
-        print(report(args.model, messages, *misses(messages, ask, args.pause)))
+        os.environ[_OLLAMA_URL] = args.ollama
+        os.environ["VOLLEYFLOW_ASSISTANT_MODEL"] = args.model
+        print(report(args.model, messages, *misses(messages, read, args.pause)))
     return 0
 
 

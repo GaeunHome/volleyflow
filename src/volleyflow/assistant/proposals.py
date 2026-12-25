@@ -39,7 +39,8 @@ from volleyflow.api.schemas import (
     DropInBatchEntry,
     SubstituteCreate,
 )
-from volleyflow.assistant.requests import WEEKDAYS, Action, Asked, Which
+from volleyflow.assistant.days import WEEKDAYS
+from volleyflow.assistant.requests import Action, Asked, Which
 from volleyflow.assistant.views import Night, night_of
 from volleyflow.db.models import (
     PLAYING,
@@ -255,6 +256,8 @@ def _plan_for(
 ) -> Plan:
     if action is Action.ROSTER:
         return Plan(action, night.game_id)
+    if not asked.people:
+        action = _as_they_stand(db, me, action, night)
     substitute = None
     if asked.substitute is not None:
         substitute = _person(db, night.club_id, asked.substitute).id
@@ -266,6 +269,23 @@ def _plan_for(
         # People do write their own name, so a name alone is not a refusal.
         raise RefusedError(Reason.SOMEBODY_ELSES_LEAVE)
     return Plan(action, night.game_id, tuple(dict.fromkeys(people)), substitute)
+
+
+def _as_they_stand(db: Session, me: PlayerRow, action: Action, night: Night) -> Action:
+    """Not coming is leave for a fixed member and a cancelled signup for
+    somebody who signed up; coming is a signup, or the end of a leave. People
+    say 不去了 and 我會去 for both.
+    """
+    fixed = db.get(SeasonMemberRow, (_season_of(db, night.game_id).id, me.id))
+    if (
+        action is Action.LEAVE
+        and fixed is None
+        and _live_signup(db, me.id, night.game_id)
+    ):
+        return Action.CANCEL_SIGNUP
+    if action is Action.SIGN_UP and _live_absence(db, me.id, night.game_id):
+        return Action.CANCEL_LEAVE
+    return action
 
 
 def _could_be(db: Session, me: PlayerRow, plan: Plan) -> bool:

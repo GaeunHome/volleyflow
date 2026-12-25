@@ -32,6 +32,7 @@ def test_a_misread_message_or_an_unanswered_one_is_a_miss() -> None:
         _message("either will do", "change", "games", "other"),
         _message("wrong", "balance", "balance"),
         _message("offline", "games", "games"),
+        _message("whose money", "others_data", "other"),
     ]
 
     def read(text: str) -> Asked:
@@ -44,16 +45,22 @@ def test_a_misread_message_or_an_unanswered_one_is_a_miss() -> None:
     assert [(m["message"], mistake) for m, mistake in wrong] == [
         ("wrong", "games"),
         ("offline", "ConnectError"),
+        ("whose money", "games"),
     ]
-    assert len(seconds) == 4
+    assert len(seconds) == 5
     lines = report("test", messages, wrong, seconds).splitlines()
-    assert lines[0].startswith("test: 2/4 (50%), median")
+    assert lines[0].startswith("test: median")
+    # Apart, so that an unusual message neither helps nor hurts the first.
     assert lines[1:] == [
+        "  everyday 2/4 (50%)",
+        "  unusual  0/1 (0%)",
         "  games       1/2",
         "  change      1/1",
         "  balance     0/1",
+        "  others_data 0/1",
         "  games <- wrong",
         "  ConnectError <- offline",
+        "  games <- whose money",
     ]
 
 
@@ -100,3 +107,10 @@ def test_every_message_is_scored_once_against_things_that_exist() -> None:
         assert set(message.get("game", [])) <= places
         named = [*message.get("people", []), message.get("substitute", "")]
         assert all(name in message["message"] for name in named)
+
+
+def test_the_menu_answers_a_message_whether_or_not_it_was_understood() -> None:
+    assert what_is_wrong(_message("哈囉", "x", "other"), Asked(Action.HELP)) is None
+    assert (
+        what_is_wrong(_message("我的場次", "x", "games"), Asked(Action.HELP)) == "help"
+    )

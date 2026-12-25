@@ -39,6 +39,7 @@ from volleyflow.assistant.cards import (
     stacked,
     text,
 )
+from volleyflow.assistant.days import WEEKDAYS, how_soon
 from volleyflow.assistant.proposals import (
     Button,
     Money,
@@ -49,7 +50,7 @@ from volleyflow.assistant.proposals import (
     RefusedError,
     Step,
 )
-from volleyflow.assistant.requests import WEEKDAYS, Action, Which, how_soon
+from volleyflow.assistant.requests import Action, Which
 from volleyflow.assistant.views import MyClub, MyGame, Night, Roster, Standing
 from volleyflow.notify import reminders
 from volleyflow.notify.line_client import Card
@@ -350,12 +351,19 @@ def choices_card(
     """Every choice leads to the card for that game, never to a change."""
     clubs = {night.club_id for _, night in choices}
     over = choices[0][1].club if len(clubs) == 1 else _in_clubs(len(clubs))
+    actions = {plan.action for plan, _ in choices}
     title = f"{_NAMES[choices[0][0].action]}：選擇場次"
+    if len(actions) > 1:
+        # 不去了 can be a leave in one club and a cancelled signup in another.
+        title = "選擇場次"
     reason = _WHY_ASK[why]
 
-    def note(night: Night) -> str:
-        soon = how_soon(night.day, today)
-        return soon if len(clubs) == 1 else f"{night.club}・{soon}"
+    def note(plan: Plan, night: Night) -> str:
+        parts = [night.club] if len(clubs) > 1 else []
+        parts.append(how_soon(night.day, today))
+        if len(actions) > 1:
+            parts.append(_NAMES[plan.action])
+        return "・".join(parts)
 
     return card(
         title,
@@ -368,7 +376,7 @@ def choices_card(
                     *(
                         panel(
                             night.when,
-                            note(night),
+                            note(plan, night),
                             action=sends_back(
                                 f"{night.club} {night.when}",
                                 Button(Step.SHOW, plan).packed(),
@@ -386,21 +394,31 @@ def _in_clubs(count: int) -> str:
     return f"您參加的 {count} 個球隊"
 
 
-def menu_card() -> Card:
-    """When a message cannot be placed: what there is to choose from. Each
+_EXAMPLES = ["{}請假", "{}幫小美報名", "{}請假，小明代打", "{}有誰會來"]
+"""Each is read by rules, so it works as written with no model."""
+
+
+def menu_card(example: date, today: date, *, understood: bool = False) -> Card:
+    """When a message cannot be placed, or help is asked for: what there is
+    to choose from, and what to write instead, on a day there is a game. Each
     button says one of requests.COMMANDS.
     """
+    soon = how_soon(example, today)
+    # 3 週後 is no way to name a day.
+    day = f"{example.month}/{example.day} " if soon.endswith("後") else soon
     return card(
         "請選擇事項",
         [
             bubble(
-                "無法確定您的意思",
+                _APP if understood else "無法確定您的意思",
                 "請選擇事項",
                 [
-                    text(
-                        "也可以直接輸入，例如：「下週二請假」、"
-                        "「1/5 請假，小明代打」。",
-                        color=SOFT,
+                    stacked(
+                        [
+                            text("也可以直接輸入，例如：", color=SOFT),
+                            *(text(f"「{words.format(day)}」") for words in _EXAMPLES),
+                        ],
+                        spacing="sm",
                     )
                 ],
                 [
@@ -480,7 +498,8 @@ _REASON = {
     Reason.NO_GAMES: "目前無未來場次。",
     Reason.NOT_FIXED: "您不是固定成員，無需請假。如已報名，請取消報名。",
     Reason.FIXED_ALREADY: (
-        "您是固定成員，本來就會出席，無需報名。為朋友報名時，請寫明姓名。"
+        "您是固定成員，本來就會出席，無需報名。"
+        "為朋友報名時，請寫明姓名，例如：「幫小美報名」。"
     ),
     Reason.NO_LEAVE_AHEAD: "近期場次中，沒有您的請假紀錄。",
     Reason.NO_SIGNUP_AHEAD: "近期場次中，沒有報名紀錄。",

@@ -326,6 +326,39 @@ def test_a_request_that_cannot_be_settled_says_which_part(
     assert refused.value.reason is Reason(reason)
 
 
+def test_coming_or_not_means_what_it_can_for_whoever_says_it(club: Club) -> None:
+    """不去了 and 我會去 are read as leave and a signup, whoever writes them."""
+    club.signs_up("臨打", game=1)
+    not_coming, coming = Asked(Action.LEAVE), Asked(Action.SIGN_UP)
+
+    said = [
+        club.asks("王小明", not_coming, keep=True),
+        club.asks("王小明", coming, keep=True),
+        club.asks("臨打", not_coming, keep=True),
+        club.asks("臨打", coming),
+    ]
+
+    assert [(did.action, did.night.game_id) for did in said] == [
+        (Action.LEAVE, club.games[0]),
+        (Action.CANCEL_LEAVE, club.games[0]),
+        # Nowhere on the first game's list, so the one they signed up for.
+        (Action.CANCEL_SIGNUP, club.games[1]),
+        (Action.SIGN_UP, club.games[0]),
+    ]
+
+
+def test_signing_up_a_friend_while_away_is_not_coming_back(club: Club) -> None:
+    club.signs_up("訪客甲", game=1)
+    club.asks("王小明", Asked(Action.LEAVE), keep=True)
+
+    outcome = club.asks(
+        "王小明", Asked(Action.SIGN_UP, game=1, myself=False, people=("訪客甲",))
+    )
+
+    assert outcome.action is Action.SIGN_UP
+    assert outcome.moves == ((Move.PLAYS, "訪客甲"),)
+
+
 @pytest.mark.parametrize("which", [Which.SEVERAL, Which.UNLISTED])
 def test_a_date_that_is_not_one_game_is_the_members_to_choose(
     club: Club, which: Which

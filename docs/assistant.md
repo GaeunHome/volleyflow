@@ -25,8 +25,8 @@ removing people are never done by chat.
 ## How a request becomes a change
 
 1. **The message is read into one request from a fixed list**: an action, one
-   of the games listed, and names copied from the message. This is the only
-   thing a model does.
+   of the games listed, and names copied from the message. Rules read the
+   short ones; reading the rest is the only thing a model does.
 2. **The request is tried.** The functions behind the app's own buttons make
    the change, with the app's own permission checks, in a session that
    keeps nothing. What happened is written on a card, and the change is
@@ -90,23 +90,43 @@ There is deliberately no filter for risky requests. A list of patterns
 stops only the wording its author thought of: one built for this assistant
 stopped 3 of the 21 such messages it had not been written against.
 
-## With and without a model
+## Rules first, a model for the rest
 
-The model is a local one run by [Ollama](https://ollama.com). It is given the
-message, today's date and the list of the member's coming games, each marked
-今天, 下週二 and so on, because small models are poor at calendar arithmetic.
+Most requests are a few words, and those need no model. Rules read a message
+that is nothing but a game, what to do and names:
 
-If no model is configured, or it does not answer, a message can still be one
-of the commands said on their own: 場次, 帳務, 名單, 請假, 取消請假, 報名,
-取消報名. The menu's buttons say these. Any other message is met by a view
-chosen by keywords, or by the menu, and never by a card to confirm.
+| Written | Read as |
+|---|---|
+| 下週二請假, 8/26 不能去, 公司加班，26 號沒辦法去 | leave, for that game |
+| 幫小美報名, 報名 小美、大偉 | signing them up |
+| 請假，小明代打, 我的位子給小明 | naming a 代打 |
+| 8/26 有誰會來, 名單 | the roster |
+
+- **The whole message has to fit.** If anything is left over (沒有要請假, 可以
+  請假嗎, 小美請假), the rules leave it alone, because what is left can
+  turn the meaning around.
+- **A date is always worked out by rules**, also when a model reads the
+  message. 下週二 has one right answer, and small models often miss it.
+- **What somebody not coming means depends on where they stand.** 不去了 is
+  leave from a fixed member and a cancelled signup from somebody who signed
+  up; 我會去 is a signup, or the end of a leave.
+
+Anything else goes to the model, a local one run by
+[Ollama](https://ollama.com). It is given the message, today's date and the
+list of the member's coming games, each marked 今天, 下週二 and so on.
+
+If no model is configured, or it does not answer, the message is met by a view
+chosen by keywords, or by the menu, and never by a card to confirm. The menu
+shows examples to copy, each one a message the rules read.
 
 ## How well it reads
 
 `tests/assistant/messages.yaml` holds the messages the reading is scored on,
-with what is acceptable for each. Those marked `unseen` were written by an
-author who had seen neither the keywords nor the prompt. The model has not
-been scored yet.
+with what is acceptable for each. Everyday messages are scored apart from
+unusual ones, such as asking about somebody else's money. Those marked
+`unseen` were written by an author who had seen neither the rules nor the
+prompt, and are scored before anybody reads them. The rest were read while
+the rules were being written, so their score flatters the rules.
 
 ```sh
 uv run python scripts/assistant_eval.py

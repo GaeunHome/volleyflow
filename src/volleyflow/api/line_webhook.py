@@ -39,7 +39,7 @@ from volleyflow.assistant.proposals import (
     RefusedError,
     Step,
 )
-from volleyflow.assistant.requests import Action, Which, how_soon, read_request
+from volleyflow.assistant.requests import Action, Listed, Which, read_request
 from volleyflow.db.engine import get_engine, get_session
 from volleyflow.db.models import PlayerRow
 from volleyflow.notify.line_client import Card, reply_to_message
@@ -135,11 +135,12 @@ def _reply_to_text(line_user_id: str, text: str) -> _Reply:
     asked = read_request(
         text,
         today,
-        [f"{how_soon(night.day, today)} {night.when} {night.club}" for night in nights],
+        [Listed(night.day, night.when, night.club) for night in nights],
     )
     logger.info("Answering a message: %s", asked.action)
-    if asked.action is Action.OTHER:
-        return replies.menu_card()
+    if asked.action in (Action.OTHER, Action.HELP):
+        example = nights[0].day if nights else today
+        return replies.menu_card(example, today, understood=asked.action is Action.HELP)
     with _holding() if asked.action in proposals.CHANGES else _reading() as db:
         me = _player(db, line_user_id)
         assert me is not None

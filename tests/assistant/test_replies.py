@@ -35,7 +35,14 @@ from volleyflow.assistant.proposals import (
     Step,
 )
 from volleyflow.assistant.replies import reason_for
-from volleyflow.assistant.requests import COMMANDS, Action, Which
+from volleyflow.assistant.requests import (
+    COMMANDS,
+    Action,
+    Asked,
+    Listed,
+    Which,
+    read_request,
+)
 from volleyflow.assistant.views import Night, Roster
 from volleyflow.db.models import PlayerRow
 from volleyflow.notify import reminders
@@ -439,11 +446,43 @@ def test_a_choice_names_the_club_and_how_soon_each_game_is() -> None:
     ]
 
 
-def test_the_menu_says_only_what_needs_no_model_to_be_understood() -> None:
-    pressed = [action["text"] for action in actions(replies.menu_card()).values()]
+def test_a_choice_between_two_kinds_of_change_says_which_each_is() -> None:
+    other = Night(8, 2, "砂潮球隊", date(2031, 8, 27), "8/27（三）19:00")
+    plans = [Plan(Action.LEAVE, 7), Plan(Action.CANCEL_SIGNUP, 8)]
+
+    card = replies.choices_card(
+        Which.UNSAID, list(zip(plans, [NIGHT, other], strict=True)), TODAY
+    )
+
+    assert words(card)[1] == "選擇場次"
+    assert "週二排球・下週二・請假" in words(card)
+    assert "砂潮球隊・下下週三・取消報名" in words(card)
+
+
+@pytest.mark.parametrize(
+    ("day", "said"),
+    [(date(2031, 8, 19), "下週二"), (date(2031, 9, 9), "9/9 ")],
+    ids=["a day with a name", "a day too far off to have one"],
+)
+def test_the_menu_says_only_what_needs_no_model_to_be_understood(
+    day: date, said: str
+) -> None:
+    menu = replies.menu_card(day, TODAY)
+    games = [Listed(day, "20:00", "週二排球")]
+
+    pressed = [action["text"] for action in actions(menu).values()]
+    examples = [line.strip("「」") for line in words(menu) if line.startswith("「")]
 
     assert pressed
     assert set(pressed) <= set(COMMANDS)
+    assert {line: read_request(line, TODAY, games) for line in examples} == {
+        f"{said}請假": Asked(Action.LEAVE, game=1),
+        f"{said}幫小美報名": Asked(
+            Action.SIGN_UP, game=1, myself=False, people=("小美",)
+        ),
+        f"{said}請假，小明代打": Asked(Action.SUBSTITUTE, game=1, substitute="小明"),
+        f"{said}有誰會來": Asked(Action.ROSTER, game=1),
+    }
 
 
 def test_a_refusal_names_the_game_and_what_else_can_be_done() -> None:
@@ -528,7 +567,7 @@ def test_no_card_is_beyond_what_line_accepts() -> None:
     waiting = views.MyGame(longest, views.Standing.QUEUED, 9)
     games = [waiting] * views._GAMES_SHOWN
     cards = [
-        replies.menu_card(),
+        replies.menu_card(date(2031, 12, 30), TODAY),
         replies.no_club_card(),
         replies.roster_card(roster, TODAY, another),
         replies.games_card([(club, games)] * 30, TODAY),

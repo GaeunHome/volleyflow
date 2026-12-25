@@ -11,7 +11,7 @@ import sys
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Any
 
 import pytest
@@ -423,11 +423,45 @@ def test_a_refusal_by_the_rules_is_explained_in_chinese(
 
 
 def test_a_message_that_cannot_be_placed_gets_the_menu(
-    line: TestClient, club: dict[str, Any], sent: Sent
+    line: TestClient,
+    club: dict[str, Any],
+    sent: Sent,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _deliver(line, _event(club["小明"]["token"], "你好"))
+    today = date(2031, 8, 14)
+    monkeypatch.setattr(line_webhook, "_today_in_taiwan", lambda: today)
+    me = club["小明"]["token"]
 
-    assert sent[0][1] == [replies.menu_card()]
+    _deliver(line, _event(me, "昨天那間麵店叫什麼"))
+    _deliver(line, _event(me, "你好"))
+
+    # The examples are for a day there is a game, to be copied as they stand.
+    day = date(2031, 8, 19)
+    assert [reply for _, [reply] in sent] == [
+        replies.menu_card(day, today),
+        replies.menu_card(day, today, understood=True),
+    ]
+
+
+def test_not_coming_and_coming_work_from_the_first_word_to_the_record(
+    line: TestClient,
+    client: TestClient,
+    club: dict[str, Any],
+    sent: Sent,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A date with no year is the closest one, so the day has to be near.
+    monkeypatch.setattr(line_webhook, "_today_in_taiwan", lambda: date(2031, 8, 14))
+    me = club["小明"]["token"]
+
+    _deliver(line, _event(me, "8/19 不能去"))
+    _deliver(line, _press(me, _button(sent[-1][1][0], "確認請假")))
+    away = _on_leave(client, club)
+    _deliver(line, _event(me, "8/19 我又可以去了"))
+    _deliver(line, _press(me, _button(sent[-1][1][0], "確認取消請假")))
+
+    assert away == ["小明"]
+    assert _on_leave(client, club) == []
 
 
 def test_a_stranger_is_told_how_to_join_and_no_model_is_asked(
