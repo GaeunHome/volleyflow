@@ -167,22 +167,26 @@ test("a non-member isn't blocked by this rule — the invite screen has them", (
   assert.equal(viewingOnlyReason(undefined, false), null);
 });
 
-// The scripts carry a version and the HTML does not, so a cached page
-// served with fresh scripts is a normal state, and a change living in the
-// markup would stay invisible until the page expired.
-test("a page whose markup is older than its script reloads itself", () => {
+// A cached page asks for its scripts by the stamps it was deployed with and
+// is answered with the current files, so a page older than its scripts is a
+// normal state, and a change living in the markup would stay invisible
+// until the page expired. Its <meta> and its script URLs are equally old:
+// only the build written into the scripts is new.
+const stalePage = (sel) =>
+  sel.includes("meta")
+    ? { getAttribute: () => "aaaaaaaa" }
+    : { getAttribute: () => "js/common/format.js?v=aaaaaaaa" };
+
+test("a page whose markup is older than its scripts reloads itself", () => {
   const { assertFreshBuild } = load();
   const replaced = [];
   globalThis.location = {
     href: "https://x/organizer-settings.html",
     replace: (u) => replaced.push(u),
   };
-  globalThis.document.querySelector = (sel) =>
-    sel.includes("meta")
-      ? { getAttribute: () => "aaaaaaaa" }
-      : { getAttribute: () => "js/common/format.js?v=bbbbbbbb" };
+  globalThis.document.querySelector = stalePage;
 
-  assertFreshBuild();
+  assertFreshBuild("bbbbbbbb");
 
   assert.equal(replaced.length, 1);
   assert.match(replaced[0], /v=bbbbbbbb/);
@@ -192,12 +196,9 @@ test("a page already on the current build is left alone", () => {
   const { assertFreshBuild } = load();
   let replaced = 0;
   globalThis.location = { href: "https://x/a.html", replace: () => (replaced += 1) };
-  globalThis.document.querySelector = (sel) =>
-    sel.includes("meta")
-      ? { getAttribute: () => "aaaaaaaa" }
-      : { getAttribute: () => "js/common/format.js?v=aaaaaaaa" };
+  globalThis.document.querySelector = stalePage;
 
-  assertFreshBuild();
+  assertFreshBuild("aaaaaaaa");
 
   assert.equal(replaced, 0);
 });
@@ -208,14 +209,11 @@ test("a mismatch that survives the reload doesn't loop forever", () => {
   const { assertFreshBuild } = load();
   let replaced = 0;
   globalThis.location = { href: "https://x/a.html", replace: () => (replaced += 1) };
-  globalThis.document.querySelector = (sel) =>
-    sel.includes("meta")
-      ? { getAttribute: () => "aaaaaaaa" }
-      : { getAttribute: () => "js/common/format.js?v=bbbbbbbb" };
+  globalThis.document.querySelector = stalePage;
 
-  assertFreshBuild();
-  assertFreshBuild();
-  assertFreshBuild();
+  assertFreshBuild("bbbbbbbb");
+  assertFreshBuild("bbbbbbbb");
+  assertFreshBuild("bbbbbbbb");
 
   assert.equal(replaced, 1);
 });
@@ -226,6 +224,19 @@ test("a page served without the stamp is left alone", () => {
   let replaced = 0;
   globalThis.location = { href: "https://x/a.html", replace: () => (replaced += 1) };
   globalThis.document.querySelector = () => null;
+
+  assertFreshBuild("bbbbbbbb");
+
+  assert.equal(replaced, 0);
+});
+
+test("scripts as checked in carry no build, and compare nothing", () => {
+  // The deploy writes the build into js/common/api.js; anywhere else
+  // there is nothing to compare the page with.
+  const { assertFreshBuild } = load();
+  let replaced = 0;
+  globalThis.location = { href: "https://x/a.html", replace: () => (replaced += 1) };
+  globalThis.document.querySelector = stalePage;
 
   assertFreshBuild();
 

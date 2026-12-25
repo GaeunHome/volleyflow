@@ -833,6 +833,20 @@ curl() { printf '%s\\n' "$@" > requested; }
     )
 
 
+def test_pages_deploy_writes_the_build_into_the_line_the_scripts_check() -> None:
+    # A cached page asks for its scripts by its own old stamps and is served
+    # the current files, so only the build written into js/common/api.js can
+    # tell it is stale. A renamed or reworded line would leave the check off
+    # in every deploy; the step stops instead.
+    run = _steps("deploy-pages")["Version the scripts and stylesheet"]["run"]
+    api = (ROOT / "frontend" / "js" / "common" / "api.js").read_text(encoding="utf-8")
+    checked_in = 'const SCRIPT_BUILD = "";'
+
+    assert api.splitlines().count(checked_in) == 1
+    assert f"s/^{checked_in}$/" in run
+    assert re.search(r"if ! grep -qx 'const SCRIPT_BUILD = .*\n.*\n\s*exit 1", run)
+
+
 def test_ci_runs_on_a_branch_wait_for_each_other_and_are_never_cut_short() -> None:
     workflow = yaml.safe_load((WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))
 

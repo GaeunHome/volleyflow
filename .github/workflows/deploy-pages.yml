@@ -44,11 +44,18 @@ jobs:
           cd frontend
           sha="${GITHUB_SHA::8}"
           sed -i -E 's#(src="js/[^"?]+\.js)"#\1?v='"$sha"'"#g; s#(href="css/[^"?]+\.css)"#\1?v='"$sha"'"#g' *.html
-          # Stamp the build onto the page itself too: a cached HTML file
-          # served with fresh scripts would otherwise never show a change
-          # that lives in the markup. assertFreshBuild (js/common/api.js)
-          # compares the two and reloads once when they disagree.
+          # Stamp the build onto the page itself and into the scripts: a
+          # cached HTML file asks for its scripts by its own old stamps and
+          # gets the current files, so only the scripts know a newer build
+          # exists. assertFreshBuild (js/common/api.js) compares the page's
+          # with the scripts' and reloads once when they disagree. A stamp
+          # that did not land would turn that check off without a word.
           sed -i '/<head>/a <meta name="vf-build" content="'"$sha"'">' *.html
+          sed -i 's/^const SCRIPT_BUILD = "";$/const SCRIPT_BUILD = "'"$sha"'";/' js/common/api.js
+          if ! grep -qx 'const SCRIPT_BUILD = "'"$sha"'";' js/common/api.js; then
+            echo "js/common/api.js has no SCRIPT_BUILD line to stamp" >&2
+            exit 1
+          fi
           grep -o '\(js\|css\)/[^"]*?v=[0-9a-f]*' member.html | sort -u
 
       # The demo is these stamped pages and the backend's source, put

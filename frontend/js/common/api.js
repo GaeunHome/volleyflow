@@ -597,21 +597,27 @@ function localRevision() {
   return _localRevision;
 }
 
+/** The build these scripts belong to. The deploy writes its commit here, as
+ * it does into every page; empty as checked in, which turns the check off.
+ */
+const SCRIPT_BUILD = "";
+
 /** Reloads the page once when its HTML is older than its scripts.
  *
- * The scripts carry a `?v=` build stamp and the HTML does not, and LINE's
- * browser caches HTML for a long time, so cached HTML with fresh scripts
- * is normal and would hide markup changes. The deploy writes the build
- * into a <meta> and every script URL; on a mismatch the page reloads with
- * a cache-busting parameter, once (`vf_reloaded` prevents a loop).
+ * LINE's browser caches HTML for a long time, and a cached page asks for
+ * its scripts by the `?v=` stamps it was deployed with. GitHub Pages
+ * ignores the query string and answers with the current files, so cached
+ * HTML with fresh scripts is normal and would hide markup changes. Only
+ * the scripts can tell: the stamps on their URLs come from the same HTML
+ * as its <meta>, and always agree with it. On a mismatch between the
+ * page's <meta> and the build written into this file, the page reloads
+ * with a cache-busting parameter, once (`vf_reloaded` prevents a loop).
  */
-function assertFreshBuild() {
+function assertFreshBuild(wanted = SCRIPT_BUILD) {
   const meta = document.querySelector('meta[name="vf-build"]');
-  const script = document.querySelector('script[src^="js/common/"]');
-  if (!meta || !script) return; // local file, or before the deploy stamps it
-  const wanted = (script.getAttribute("src").split("?v=")[1] || "").trim();
+  if (!meta || !wanted) return; // local file, or before the deploy stamps it
   const have = (meta.getAttribute("content") || "").trim();
-  if (!wanted || !have || wanted === have) return;
+  if (!have || wanted === have) return;
 
   try {
     if (sessionStorage.getItem("vf_reloaded") === wanted) return;
