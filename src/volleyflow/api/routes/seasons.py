@@ -10,7 +10,7 @@ from fastapi import (
     HTTPException,
     status,
 )
-from sqlalchemy import and_
+from sqlalchemy import and_, func
 from sqlalchemy.orm import Session, aliased
 
 from volleyflow.api.conversion import (
@@ -133,27 +133,40 @@ def list_seasons(
         .order_by(SeasonRow.id.desc())
         .all()
     )
+    # One grouped read each for the games and the members of every season,
+    # so the picker costs the same however many seasons the club has kept.
+    # A season always has a game; it can lose all its members.
+    games = {
+        season_id: (first, last, total)
+        for season_id, first, last, total in db.query(
+            GameRow.season_id,
+            func.min(GameRow.date),
+            func.max(GameRow.date),
+            func.count(GameRow.id),
+        )
+        .join(SeasonRow, GameRow.season_id == SeasonRow.id)
+        .filter(SeasonRow.club_id == club_id)
+        .group_by(GameRow.season_id)
+    }
+    members = {
+        season_id: count
+        for season_id, count in db.query(
+            SeasonMemberRow.season_id, func.count(SeasonMemberRow.player_id)
+        )
+        .join(SeasonRow, SeasonMemberRow.season_id == SeasonRow.id)
+        .filter(SeasonRow.club_id == club_id)
+        .group_by(SeasonMemberRow.season_id)
+    }
     summaries = []
     for season in season_rows:
-        game_dates = [
-            g.date
-            for g in db.query(GameRow)
-            .filter(GameRow.season_id == season.id)
-            .order_by(GameRow.date)
-            .all()
-        ]
-        member_count = (
-            db.query(SeasonMemberRow)
-            .filter(SeasonMemberRow.season_id == season.id)
-            .count()
-        )
+        first, last, total = games[season.id]
         summaries.append(
             SeasonSummaryOut(
                 id=season.id,
-                first_game_date=game_dates[0],
-                last_game_date=game_dates[-1],
-                total_games=len(game_dates),
-                member_count=member_count,
+                first_game_date=first,
+                last_game_date=last,
+                total_games=total,
+                member_count=members.get(season.id, 0),
                 settled=season.settled_at is not None,
             )
         )

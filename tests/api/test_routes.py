@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
-from sqlalchemy import text
+from sqlalchemy import Engine, event, text
 from sqlalchemy.orm import Session
 
 from tests.api.factories import auth_headers, create_club, identify, join_club
@@ -69,6 +69,59 @@ def test_list_seasons_only_shows_this_clubs_seasons(client: TestClient) -> None:
     ).json()
 
     assert [s["id"] for s in body] == [club_a_season["id"]]
+
+
+def _club_with_seasons(client: TestClient, count: int) -> int:
+    """A club with `count` seasons, each with its own games and members."""
+    club = create_club(client)
+    for n in range(count):
+        _start_season(
+            client,
+            club_id=club["id"],
+            game_dates=[f"{2031 + n}-08-{day:02d}" for day in range(5, 6 + n)],
+            member_names=[f"Member{m}" for m in range(n + 1)],
+        )
+    return int(club["id"])
+
+
+def test_list_seasons_summarizes_every_season_on_its_own(client: TestClient) -> None:
+    club_id = _club_with_seasons(client, 3)
+
+    body = client.get(f"/clubs/{club_id}/seasons").json()
+
+    assert [
+        (s["first_game_date"], s["last_game_date"], s["total_games"], s["member_count"])
+        for s in body
+    ] == [
+        ("2033-08-05", "2033-08-07", 3, 3),
+        ("2032-08-05", "2032-08-06", 2, 2),
+        ("2031-08-05", "2031-08-05", 1, 1),
+    ]
+
+
+def test_list_seasons_costs_the_same_however_many_seasons_a_club_has(
+    client: TestClient, sqlite_engine: Engine
+) -> None:
+    # Every page asks for the season picker as it opens, and a club adds a
+    # season every few months: a query per season would make the oldest
+    # clubs the slowest to open.
+    def statements_to_list(club_id: int) -> int:
+        statements: list[str] = []
+
+        def count(*_args: Any) -> None:
+            statements.append("")
+
+        event.listen(sqlite_engine, "before_cursor_execute", count)
+        try:
+            assert client.get(f"/clubs/{club_id}/seasons").status_code == 200
+        finally:
+            event.remove(sqlite_engine, "before_cursor_execute", count)
+        return len(statements)
+
+    one = statements_to_list(_club_with_seasons(client, 1))
+    four = statements_to_list(_club_with_seasons(client, 4))
+
+    assert four == one
 
 
 def test_start_season_creates_games_and_members(client: TestClient) -> None:
