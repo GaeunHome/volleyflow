@@ -298,7 +298,7 @@ uv run ruff format --check .
 uv run mypy src scripts
 uv run lint-imports
 npx @biomejs/biome@2.6.7 ci .
-uv run pytest
+uv run pytest -n auto
 node --test tests/frontend/*.test.js
 ```
 

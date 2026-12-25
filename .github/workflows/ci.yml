@@ -46,8 +46,11 @@ jobs:
       - name: Frontend lint and format
         run: npx --yes @biomejs/biome@2.6.7 ci .
 
+      # Spread over the runner's cores: each test builds its own in-memory
+      # database, so none shares state with another. The workers' coverage is
+      # combined into one data file, as a single process would write it.
       - name: Test
-        run: uv run pytest --cov --cov-report=term-missing
+        run: uv run pytest -n auto --cov --cov-report=term-missing
 
       # The billing modules must stay at 100% line coverage; the rest of the
       # codebase is reported above but not gated. Reads the data the Test
