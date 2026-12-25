@@ -64,6 +64,16 @@ def test_a_misread_message_or_an_unanswered_one_is_a_miss() -> None:
     ]
 
 
+def test_a_misread_unseen_message_is_counted_but_not_quoted() -> None:
+    kept = _message("not to be read yet", "games", "games", set="unseen")
+
+    lines = report("test", [kept], [(kept, "other")], [0.1])
+
+    assert "  everyday 0/1 (0%)" in lines
+    assert "and 1 unseen, not quoted" in lines
+    assert "not to be read yet" not in lines
+
+
 @pytest.mark.parametrize(
     ("asked", "mistake"),
     [

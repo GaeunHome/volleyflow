@@ -216,6 +216,65 @@ def test_anything_more_than_that_is_not_taken_for_a_change(text: str) -> None:
     assert _read(text).action in views
 
 
+PEOPLE = ("王小美", "大偉", "Kevin")
+
+
+@pytest.mark.parametrize(
+    ("text", "asked"),
+    [
+        ("小美請假", Asked(Action.LEAVE, myself=False, people=("小美",))),
+        ("王小美下週二請假", Asked(Action.LEAVE, 1, False, ("王小美",))),
+        ("幫小美請 8/26 的假", None),
+        ("幫 Kevin 8/26 請假", Asked(Action.LEAVE, 2, False, ("Kevin",))),
+        ("小美說她下週二不能來", Asked(Action.LEAVE, 1, False, ("小美",))),
+        ("大偉 8/26 要加班請假", Asked(Action.LEAVE, 2, False, ("大偉",))),
+        ("取消小美的請假", Asked(Action.CANCEL_LEAVE, myself=False, people=("小美",))),
+        ("幫小美取消請假", Asked(Action.CANCEL_LEAVE, myself=False, people=("小美",))),
+        (
+            "小美下週二請假，阿凱代打",
+            Asked(Action.SUBSTITUTE, 1, False, ("小美",), "阿凱"),
+        ),
+        ("我請假", Asked(Action.LEAVE)),
+        ("加班請假", Asked(Action.LEAVE)),
+        ("拉肚子請假", None),
+        ("他請假", None),
+        ("小美請假嗎", None),
+        ("小美沒有要請假", None),
+        ("阿凱請假", None),
+    ],
+)
+def test_somebody_else_is_named_only_out_of_those_the_writer_may_act_for(
+    text: str, asked: Asked | None
+) -> None:
+    read = read_request(text, TODAY, GAMES, PEOPLE)
+
+    if asked is None:
+        assert read.action in {Action.GAMES, Action.ROSTER, Action.OTHER}
+    else:
+        assert read == asked
+        if asked.people:
+            # Nobody but an organizer has anybody to act for.
+            assert _read(text).action in {Action.GAMES, Action.ROSTER, Action.OTHER}
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["誰還沒繳", "誰沒繳錢", "還有誰沒繳？", "誰還欠錢", "未繳名單", "這季誰還沒付"],
+)
+def test_who_owes_is_read_by_rules_and_never_offered_to_a_model(
+    monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    asked = _ollama(monkeypatch, _answer(action="unpaid"))
+
+    assert _read(text) == Asked(Action.UNPAID)
+    assert asked == []
+    _read("我是不是還沒繳錢")
+    [call] = asked
+    offered = call["json"]["format"]["properties"]["action"]["enum"]
+    assert "unpaid" not in offered
+    assert "help" not in offered
+
+
 def _ollama(monkeypatch: pytest.MonkeyPatch, content: Any) -> list[dict[str, Any]]:
     """Stands in for Ollama, answering every call with `content`."""
     asked: list[dict[str, Any]] = []

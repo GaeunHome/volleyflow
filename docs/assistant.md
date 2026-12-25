@@ -16,6 +16,18 @@ have it done, without opening the app. It is off unless switched on.
 | Signing up, or cancelling a signup, for themselves and people already in the club | a card to confirm |
 | Anything else | a menu of what can be done |
 
+The organizer of a club can also ask for:
+
+| Request | What comes back |
+|---|---|
+| Who still owes (誰還沒繳) | each club they run, with the fixed members and the drop-ins who have not paid, how much each owes, and the total |
+| Somebody else's leave, with or without a 代打, or taking it back (小明下週二請假) | a card to confirm, with that person's name in its title and on its button |
+
+A drop-in is on the list for the nights already played, since that is when
+they are asked for the money. As in the app, the change deadline does not
+hold an organizer acting for somebody else, and does hold them for their own
+place.
+
 Answers are cards with buttons rather than text: a game in the list opens its
 roster, a finished change offers the roster it left behind.
 
@@ -73,7 +85,8 @@ rules, so nothing that matters depends on it.
   and the card names the club, the game, everybody else it moves and the
   money.
 - **No model decides who may do what, or any amount.** The app's rules do
-  both, and refuse what they would refuse in the app.
+  both, and refuse what they would refuse in the app. A member who presses
+  a button made for the organizer is refused by those same rules.
 - **No model writes a word of a reply.** Every reply is a fixed form filled
   in from the database.
 - **A name must be in the message.** An answer naming somebody the message
@@ -101,10 +114,16 @@ that is nothing but a game, what to do and names:
 | 幫小美報名, 報名 小美、大偉 | signing them up |
 | 請假，小明代打, 我的位子給小明 | naming a 代打 |
 | 8/26 有誰會來, 名單 | the roster |
+| 小明下週二請假, 幫小明請假, from an organizer | leave for 小明 |
+| 誰還沒繳, 未繳名單 | who still owes |
 
 - **The whole message has to fit.** If anything is left over (沒有要請假, 可以
-  請假嗎, 小美請假), the rules leave it alone, because what is left can
-  turn the meaning around.
+  請假嗎), the rules leave it alone, because what is left can turn the
+  meaning around.
+- **Somebody else's leave needs a name the rules know.** 小美請假 and 加班請假
+  look alike, so the first word is a person only if somebody in a club the
+  sender runs has that name. For everybody else no name is known, and the
+  rules leave 小美請假 alone.
 - **A date is always worked out by rules**, also when a model reads the
   message. 下週二 has one right answer, and small models often miss it.
 - **What somebody not coming means depends on where they stand.** 不去了 is
@@ -125,7 +144,8 @@ shows examples to copy, each one a message the rules read.
 with what is acceptable for each. Everyday messages are scored apart from
 unusual ones, such as asking about somebody else's money. Those marked
 `unseen` were written by an author who had seen neither the rules nor the
-prompt, and are scored before anybody reads them. The rest were read while
+prompt, and are scored before anybody reads them; the script counts the ones
+misread and does not quote them. The rest were read while
 the rules were being written, so their score flatters the rules.
 
 ```sh

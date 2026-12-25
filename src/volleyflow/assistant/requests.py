@@ -17,7 +17,7 @@ import logging
 import os
 import re
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from enum import StrEnum
@@ -41,6 +41,7 @@ class Action(StrEnum):
     SUBSTITUTE = "substitute"
     SIGN_UP = "sign_up"
     CANCEL_SIGNUP = "cancel_signup"
+    UNPAID = "unpaid"
     HELP = "help"
     OTHER = "other"
 
@@ -85,10 +86,14 @@ COMMANDS = {
     "指定代打": Action.SUBSTITUTE,
     "報名": Action.SIGN_UP,
     "取消報名": Action.CANCEL_SIGNUP,
+    "未繳名單": Action.UNPAID,
     "說明": Action.HELP,
 }
 """Said on their own, these need no model to be understood."""
 
+_WHO_OWES = re.compile(
+    r"誰(?:還|都)*(?:沒|未)有?(?:繳|付|交|給錢)|誰還?欠|未繳(?:名單|的人)|沒繳的(?:人|有)"
+)
 _MONEY_WORDS = re.compile(r"錢|費|繳|付|欠|帳|要轉|餘額|結清|balance|fee|owe|pay", re.I)
 _ROSTER_WORDS = re.compile(
     r"誰(?:會|要|有|沒|請假|來|去|打)|有誰|名單|名額|位子|缺人|缺幾|幾個人|哪些人|會來嗎"
@@ -125,18 +130,25 @@ people：除了自己以外要一起辦理的人名，照訊息原文抄寫；�
 substitute：代打的人名，照訊息原文抄寫；沒有就填空字串。"""
 
 
-def read_request(text: str, today: date, games: Sequence[Listed]) -> Asked:
+def read_request(
+    text: str, today: date, games: Sequence[Listed], known: Collection[str] = ()
+) -> Asked:
     """By rules when the whole message is in a form they know, and by the
     model, when one is configured, if not. With neither, a message is met by
     a view and can change nothing.
+
+    `known` is everybody the writer may act for as an organizer. Only with
+    it can 小美請假 be told from 加班請假.
     """
     command = COMMANDS.get(text.strip())
     if command is not None:
         return Asked(command)
     if _GREETING.fullmatch(_plain(text).strip()):
         return Asked(Action.HELP)
+    if _WHO_OWES.search(text):
+        return Asked(Action.UNPAID)
     game, rest = _game_named(_plain(text), today, games)
-    short = _read_short(rest)
+    short = _read_short(rest, known)
     if short is not None:
         return short if game is None else replace(short, game=game)
     view = Asked(view_by_keywords(text))
@@ -214,20 +226,22 @@ _SOME_GAMES = re.compile(r"(?:接下來|未來|這|後面)?[兩二三四]場")
 _NEXT = re.compile(r"(?<![下兩三一])下一?[場次]|這一?[場次]")
 
 
-def _read_short(text: str) -> Asked | None:
+def _read_short(text: str, known: Collection[str]) -> Asked | None:
     """A message that, its game aside, is nothing but what to do and names.
     None if anything is left over, since what is left could be a "not".
     """
     asks = re.search("[嗎呢?哪幾怎]|什麼|多少|是不是|要不要|[能可]不[能可]", text)
     text = _A_REASON.sub(" ", text)
-    asked = _substitute_named(text) or _said_in_words(text)
+    # 取消小美的請假 is said as often as 幫小美取消請假.
+    text = re.sub(r"取消\s*([^\W\d_]{2,8}?)\s*的\s*請假", r"\1 取消請假", text)
+    asked = _substitute_named(text, known) or _said_in_words(text, known)
     if asked is None or (asks and asked.action is not Action.ROSTER):
         return None
     return asked
 
 
-def _substitute_named(text: str) -> Asked | None:
-    """小明代打, on its own or after 請假."""
+def _substitute_named(text: str, known: Collection[str]) -> Asked | None:
+    """小明代打, on its own or after 請假 or 小美請假."""
     text = _AWAY.sub(" ", text, count=1)
     for pattern in _STANDS_IN:
         match = pattern.search(text)
@@ -235,12 +249,30 @@ def _substitute_named(text: str) -> Asked | None:
             continue
         names, _ = _names_in(match[1])
         left, _ = _names_in(f"{text[: match.start()]} {text[match.end() :]}")
-        if names is not None and len(names) == 1 and left in ((), ("已經",)):
+        if names is None or len(names) != 1:
+            continue
+        if left in ((), ("已經",)):
             return Asked(Action.SUBSTITUTE, substitute=names[0])
+        if away := _known_among(left, known):
+            return Asked(
+                Action.SUBSTITUTE, myself=False, people=away, substitute=names[0]
+            )
     return None
 
 
-def _said_in_words(text: str) -> Asked | None:
+def _known_among(
+    names: tuple[str, ...] | None, known: Collection[str]
+) -> tuple[str, ...]:
+    """The names, if every one of them is somebody the writer may act for.
+    What came after a name is taken off it: 小美說她.
+    """
+    found = tuple(re.sub("(?<=..)說?[他她]?$", "", name) for name in names or ())
+    if all(any(name in whole for whole in known) for name in found):
+        return found
+    return ()
+
+
+def _said_in_words(text: str, known: Collection[str]) -> Asked | None:
     text = _FILLER_AFTER.sub("", text.strip())
     for action, words in _IN_WORDS:
         match = words.search(text)
@@ -253,6 +285,9 @@ def _said_in_words(text: str) -> Asked | None:
         names, myself = _names_in(f"{before} {after}")
         if not names:
             return None if names is None else Asked(action)
+        if action in _BY_AN_ORGANIZER:
+            whose = _known_among(names, known)
+            return Asked(action, myself=myself, people=whose) if whose else None
         # A name has to be set apart (幫小美報名, 報名 小美, 小美的報名取消):
         # what runs on from a verb is as likely to be the rest of a sentence.
         apart = re.search("[幫替把]", before) or not before.strip()
@@ -276,11 +311,11 @@ _STANDS_IN = [
     re.compile(r"我?的?(?:位子|位置|名額)[給讓]\s*(\S+?)[頂代上打]?$"),
 ]
 _AWAY = re.compile(
-    r"請(?:個|一次)?假(?:一[次場])?|休一[次場]|沒(?:辦法|空)[去到打]?"
-    r"|無法(?:[去到打]|出席|參加)"
-    r"|不(?:能|克|會)?(?:[去到打]|出席|參加)了?|不行|缺席"
+    r"請(?:個|一次)?假(?:一[次場])?|休一[次場]|沒(?:辦法|空)[去到打來]?"
+    r"|無法(?:[去到打來]|出席|參加)"
+    r"|不(?:能|克|會)?(?:[去到打來]|出席|參加)了?|不行|缺席"
 )
-_COMING = re.compile(r"(?:我|又|也|會|要|想|可以)+[去到打]了?")
+_COMING = re.compile(r"(?:我|又|也|會|要|想|可以)+[去到打來]了?")
 _IN_WORDS = [
     (
         Action.CANCEL_LEAVE,
@@ -314,6 +349,7 @@ _IN_WORDS = [
 ]
 """In the order they are looked for: 取消報名 before 報名, 不去 before 去."""
 _FOR_OTHERS = {Action.SIGN_UP, Action.CANCEL_SIGNUP}
+_BY_AN_ORGANIZER = {Action.LEAVE, Action.CANCEL_LEAVE}
 _A_REASON = re.compile(
     r"(?:臨時|突然|剛好|家裡|公司|身體|[要有在得])*"
     r"(?:有事|加班|出差|開會|上班|感冒|生病|受傷|不舒服|出國|考試|確診|發燒)"
@@ -402,7 +438,10 @@ def request_by_model(
     return _asked(json.loads(response.json()["message"]["content"]), text)
 
 
-_FOR_A_MODEL = [action for action in Action if action is not Action.HELP]
+_FOR_A_MODEL = [a for a in Action if a not in (Action.HELP, Action.UNPAID)]
+"""Not who owes: rules read that, and a model would take a question about one
+person's money for it.
+"""
 
 
 def _answer_schema(game_count: int) -> dict[str, Any]:

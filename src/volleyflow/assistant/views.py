@@ -1,5 +1,6 @@
 """What a member may look up: their own games and balance, and who is on a
-game's roster in a club of theirs.
+game's roster in a club of theirs. An organizer may also look up who has not
+paid.
 """
 
 from dataclasses import dataclass
@@ -11,8 +12,13 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from volleyflow.api.routes._attendance import _has_started
-from volleyflow.api.routes._money import _club_balances_up_to_now
-from volleyflow.api.routes._people import _require_club_access, _today_in_taiwan
+from volleyflow.api.routes._money import _club_balances_up_to_now, _season_in_play
+from volleyflow.api.routes._people import (
+    _require_club_access,
+    _runs_club,
+    _today_in_taiwan,
+)
+from volleyflow.api.routes.money import list_club_balances
 from volleyflow.db.models import (
     PLAYING,
     AbsenceRow,
@@ -91,6 +97,25 @@ class Roster:
     @property
     def playing(self) -> int:
         return len(self.men) + len(self.women) + len(self.unsaid)
+
+
+@dataclass(frozen=True)
+class Debt:
+    name: str
+    amount: Decimal
+    through: str | None = None
+    """Who signed a guest up, and so whom to ask."""
+
+
+@dataclass(frozen=True)
+class Unpaid:
+    """Who owes what in one club, by the season the app opens on."""
+
+    club: MyClub
+    fees: tuple[Debt, ...]
+    """Fixed members: this season's fee and anything earlier seasons left."""
+    nights: tuple[Debt, ...]
+    """Drop-ins: the nights played so far, since they pay on the night."""
 
 
 def night_of(db: Session, game_id: int) -> Night:
@@ -264,3 +289,92 @@ def games_to_choose_from(db: Session, player_id: int, limit: int = 8) -> list[Ni
         for game, season, club in coming
         if not _has_started(game, season)
     ]
+
+
+def clubs_i_run(db: Session, me: PlayerRow) -> list[MyClub]:
+    return [club for club in my_clubs(db, me.id) if _runs_club(db, club.club_id, me)]
+
+
+def people_i_run(db: Session, me: PlayerRow) -> list[str]:
+    """Everybody else in the clubs this person organizes: who they may act
+    for, fixed members first.
+    """
+    clubs = [club.club_id for club in clubs_i_run(db, me)]
+    fixed = (
+        db.query(SeasonMemberRow.player_id)
+        .join(SeasonRow, SeasonRow.id == SeasonMemberRow.season_id)
+        .filter(SeasonRow.club_id.in_(clubs))
+    )
+    rows = (
+        db.query(PlayerRow.name, PlayerRow.id.in_(fixed), PlayerRow.id)
+        .join(ClubMemberRow, ClubMemberRow.player_id == PlayerRow.id)
+        .filter(
+            ClubMemberRow.club_id.in_(clubs),
+            ClubMemberRow.status == "active",
+            PlayerRow.id != me.id,
+        )
+        .distinct()
+        .all()
+    )
+    return [name for name, _, _ in sorted(rows, key=lambda row: (not row[1], row[2]))]
+
+
+def unpaid(db: Session, me: PlayerRow, club: MyClub) -> Unpaid:
+    """The figures of the app's 帳務 page: a fixed member's is what is due by
+    this season, a drop-in's the nights they have played. Refuses anybody but
+    the club's organizer.
+    """
+    today = _today_in_taiwan()
+    spans = {
+        season_id: (first, last)
+        for season_id, first, last in db.query(
+            GameRow.season_id, func.min(GameRow.date), func.max(GameRow.date)
+        )
+        .join(SeasonRow, SeasonRow.id == GameRow.season_id)
+        .filter(SeasonRow.club_id == club.club_id)
+        .group_by(GameRow.season_id)
+    }
+    season_id = _season_in_play(spans, today)
+    balances = list_club_balances(club.club_id, season_id, db, me)
+    if season_id is None:
+        return Unpaid(club, (), ())
+    fixed = {
+        player_id
+        for (player_id,) in db.query(SeasonMemberRow.player_id).filter(
+            SeasonMemberRow.season_id == season_id
+        )
+    }
+    played = {
+        game_id
+        for (game_id,) in db.query(GameRow.id).filter(
+            GameRow.season_id == season_id, GameRow.date <= today
+        )
+    }
+    names = {
+        player.id: player.name
+        for player in db.query(PlayerRow).filter(
+            PlayerRow.id.in_([balance.player_id for balance in balances])
+        )
+    }
+    fees = []
+    nights = []
+    for balance in sorted(balances, key=lambda balance: balance.player_id):
+        name = names[balance.player_id]
+        if balance.player_id in fixed:
+            if balance.through_season < 0:
+                fees.append(Debt(name, -balance.through_season))
+            continue
+        owed = sum(
+            (
+                max(night.charged - night.paid, Decimal(0))
+                for night in balance.nights
+                if night.game_id in played
+            ),
+            Decimal(0),
+        )
+        # A payment can be recorded without its night, and then it is only the
+        # season's total that shows it.
+        owed = min(owed, max(-balance.season_total, Decimal(0)))
+        if owed > 0:
+            nights.append(Debt(name, owed, balance.brought_by))
+    return Unpaid(club, tuple(fees), tuple(nights))

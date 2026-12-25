@@ -51,7 +51,15 @@ from volleyflow.assistant.proposals import (
     Step,
 )
 from volleyflow.assistant.requests import Action, Which
-from volleyflow.assistant.views import MyClub, MyGame, Night, Roster, Standing
+from volleyflow.assistant.views import (
+    Debt,
+    MyClub,
+    MyGame,
+    Night,
+    Roster,
+    Standing,
+    Unpaid,
+)
 from volleyflow.notify import reminders
 from volleyflow.notify.line_client import Card
 
@@ -69,6 +77,7 @@ _NAMES = {
     Action.SIGN_UP: "報名",
     Action.CANCEL_SIGNUP: "取消報名",
     Action.ROSTER: "查看名單",
+    Action.UNPAID: "查看未繳名單",
 }
 
 _DONE = {
@@ -166,6 +175,56 @@ def balance_card(balances: Sequence[tuple[MyClub, Decimal]]) -> Card:
     return card(
         "您的帳務",
         [bubble(over, "您的帳務", lines[1:], [button(details, "quiet")])],
+    )
+
+
+_DEBTS_SHOWN = 12
+_DEBTS_SHOWN_EACH = 3
+"""With more clubs than two, so that all of them fit in one message."""
+
+
+def unpaid_card(clubs: Sequence[Unpaid]) -> Card:
+    """For an organizer: who still has to be asked, one club to a card."""
+    title = "未繳名單"
+    most = _DEBTS_SHOWN if len(clubs) <= 2 else _DEBTS_SHOWN_EACH
+    link = button(opens(f"開啟 {_APP}", reminders.APP_URL), "quiet")
+    return card(
+        title,
+        [bubble(each.club.name, title, _debts(each, most), [link]) for each in clubs],
+    )
+
+
+def _debts(unpaid: Unpaid, most: int) -> list[Part]:
+    everybody = [*unpaid.fees, *unpaid.nights]
+    if not everybody:
+        return [text("全部已收", size="md", color=GOOD, bold=True)]
+    total = sum(debt.amount for debt in everybody)
+    parts = [
+        side_by_side(
+            [
+                text(f"{len(everybody)} 人", size="md", flex=1),
+                text(f"${total:,}", size="xxl", bold=True, color=BAD, flex=0),
+            ]
+        )
+    ]
+    for words, debts in (("季費", unpaid.fees), ("臨打", unpaid.nights)):
+        if not debts:
+            continue
+        lines = [_debt(debt) for debt in debts[:most]]
+        if len(debts) > most:
+            lines.append(text(f"另有 {len(debts) - most} 人", color=SOFT))
+        heading = text(f"{words} {len(debts)}", color=ACCENT, bold=True)
+        parts += [separator(), stacked([heading, *lines], spacing="sm")]
+    return parts
+
+
+def _debt(debt: Debt) -> Part:
+    name = text(debt.name, size="md")
+    asked = (
+        [text(f"{debt.through} 報名", size="xs", color=SOFT)] if debt.through else []
+    )
+    return side_by_side(
+        [stacked([name, *asked], flex=1), text(f"${debt.amount:,}", size="md", flex=0)]
     )
 
 
@@ -280,7 +339,9 @@ def confirm_card(
 
 def done_card(outcome: Outcome, today: date) -> Card:
     title = _DONE[outcome.action]
-    if _only_queues(outcome):
+    if outcome.whose is not None:
+        title = f"已為{outcome.whose}{_NAMES[outcome.action]}"
+    elif _only_queues(outcome):
         title = "已加入候補"
     return card(
         f"{title}：{outcome.night.club} {outcome.night.when}",
@@ -297,7 +358,7 @@ def done_card(outcome: Outcome, today: date) -> Card:
 
 
 def _what_happens(outcome: Outcome, today: date) -> list[Part]:
-    # Leave is only ever the reader's own, so their name says nothing new.
+    # Whose leave it is, when not the reader's own, is in the title.
     moves = [
         fact(_MOVE[move], "、".join(name for _, name in names))
         for move, names in groupby(outcome.moves, key=lambda step: step[0])
@@ -313,6 +374,8 @@ def _what_happens(outcome: Outcome, today: date) -> list[Part]:
 
 
 def _name_of(outcome: Outcome) -> str:
+    if outcome.whose is not None:
+        return f"為{outcome.whose}{_NAMES[outcome.action]}"
     return "加入候補" if _only_queues(outcome) else _NAMES[outcome.action]
 
 
@@ -346,7 +409,10 @@ _WHY_ASK = {
 
 
 def choices_card(
-    why: Which, choices: Sequence[tuple[Plan, Night]], today: date
+    why: Which,
+    choices: Sequence[tuple[Plan, Night]],
+    today: date,
+    whose: str | None = None,
 ) -> Card:
     """Every choice leads to the card for that game, never to a change."""
     clubs = {night.club_id for _, night in choices}
@@ -356,6 +422,8 @@ def choices_card(
     if len(actions) > 1:
         # 不去了 can be a leave in one club and a cancelled signup in another.
         title = "選擇場次"
+    if whose is not None:
+        title = f"{whose}・{title}"
     reason = _WHY_ASK[why]
 
     def note(plan: Plan, night: Night) -> str:
@@ -398,11 +466,22 @@ _EXAMPLES = ["{}請假", "{}幫小美報名", "{}請假，小明代打", "{}有�
 """Each is read by rules, so it works as written with no model."""
 
 
-def menu_card(example: date, today: date, *, understood: bool = False) -> Card:
+def menu_card(
+    example: date,
+    today: date,
+    *,
+    understood: bool = False,
+    somebody: str | None = None,
+) -> Card:
     """When a message cannot be placed, or help is asked for: what there is
     to choose from, and what to write instead, on a day there is a game. Each
     button says one of requests.COMMANDS.
+
+    An organizer is shown more, with `somebody` they may act for in the
+    example, since only a name in their club is read as one.
     """
+    examples = [*_EXAMPLES, *([f"{somebody}{{}}請假"] if somebody else [])]
+    organizers = [button(says("未繳名單"), "other")] if somebody else []
     soon = how_soon(example, today)
     # 3 週後 is no way to name a day.
     day = f"{example.month}/{example.day} " if soon.endswith("後") else soon
@@ -416,7 +495,7 @@ def menu_card(example: date, today: date, *, understood: bool = False) -> Card:
                     stacked(
                         [
                             text("也可以直接輸入，例如：", color=SOFT),
-                            *(text(f"「{words.format(day)}」") for words in _EXAMPLES),
+                            *(text(f"「{words.format(day)}」") for words in examples),
                         ],
                         spacing="sm",
                     )
@@ -427,6 +506,7 @@ def menu_card(example: date, today: date, *, understood: bool = False) -> Card:
                     button(says("場次"), "other"),
                     button(says("名單"), "other"),
                     button(says("帳務"), "other"),
+                    *organizers,
                 ],
             )
         ],
@@ -453,6 +533,7 @@ def refusal_card(
     today: date,
     night: Night | None = None,
     another: Button | None = None,
+    whose: str | None = None,
 ) -> Card:
     """Why nothing was done: one of the assistant's own reasons, or the
     English detail of a refusal by the API.
@@ -476,7 +557,7 @@ def refusal_card(
             bubble(
                 night.club if night is not None else _APP,
                 title,
-                [*where, text(reason_for(refused), size="md")],
+                [*where, text(reason_for(refused, whose), size="md")],
                 buttons,
                 color=color,
             )
@@ -484,31 +565,34 @@ def refusal_card(
     )
 
 
-def reason_for(refused: RefusedError | str) -> str:
+def reason_for(refused: RefusedError | str, whose: str | None = None) -> str:
+    who = whose or "您"
     if isinstance(refused, RefusedError):
-        return _REASON[refused.reason].format(refused.detail)
+        return _REASON[refused.reason].format(refused.detail, who=who)
     for pattern, words in _API_REFUSAL:
         if found := re.search(pattern, refused):
-            return words.format(*found.groups())
+            return words.format(*found.groups(), who=who)
     return f"目前無法辦理，請至 {_APP} 查看。"
 
 
 _REASON = {
     Reason.SOMEBODY_ELSES_LEAVE: "僅能辦理您本人的請假。",
+    Reason.ONE_AT_A_TIME: "請假一次辦理一位，請分開輸入。",
+    Reason.ORGANIZERS_ONLY: "僅管理員可以查看。",
     Reason.NO_GAMES: "目前無未來場次。",
-    Reason.NOT_FIXED: "您不是固定成員，無需請假。如已報名，請取消報名。",
+    Reason.NOT_FIXED: "{who}不是固定成員，無需請假。如已報名，請取消報名。",
     Reason.FIXED_ALREADY: (
         "您是固定成員，本來就會出席，無需報名。"
         "為朋友報名時，請寫明姓名，例如：「幫小美報名」。"
     ),
-    Reason.NO_LEAVE_AHEAD: "近期場次中，沒有您的請假紀錄。",
+    Reason.NO_LEAVE_AHEAD: "近期場次中，沒有{who}的請假紀錄。",
     Reason.NO_SIGNUP_AHEAD: "近期場次中，沒有報名紀錄。",
     Reason.SUBSTITUTE_UNNAMED: "請一併提供代打者的姓名，例如：「1/5 請假，小明代打」。",
     Reason.NOBODY_BY_THAT_NAME: (
         f"球隊中查無「{{}}」。第一次參加的朋友，請至 {_APP} 報名。"
     ),
     Reason.SEVERAL_BY_THAT_NAME: "有多位成員符合「{}」，請提供完整姓名。",
-    Reason.NO_LEAVE: "本場沒有您的請假紀錄。",
+    Reason.NO_LEAVE: "本場沒有{who}的請假紀錄。",
     Reason.NO_SIGNUP: "本場沒有{}的報名紀錄。",
     Reason.PAST_DEADLINE: "更動期限為 {}，已經截止。如有急事，請聯絡管理員。",
 }
@@ -517,8 +601,8 @@ _API_REFUSAL = [
     (r"^Past this season's change deadline", "已過本場更動期限。"),
     (r"^Season is already settled$", "本季已結算，名單無法變更。"),
     (r"^This game is cancelled, so its roster", "本場已取消，名單無法變更。"),
-    (r"^Player is not a fixed member of this", "您不是本季的固定成員，無需請假。"),
-    (r"already has an absence recorded", "您本場已經請假。"),
+    (r"^Player is not a fixed member of this", "{who}不是本季的固定成員，無需請假。"),
+    (r"already has an absence recorded", "{who}本場已經請假。"),
     (r"^That person has their own account", "對方有 LINE 帳號，須由本人報名。"),
     (
         r"^(.+) is a fixed member of this season and is",

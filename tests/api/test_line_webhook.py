@@ -464,6 +464,62 @@ def test_not_coming_and_coming_work_from_the_first_word_to_the_record(
     assert _on_leave(client, club) == []
 
 
+def test_an_organizer_records_leave_for_somebody_after_confirming_it(
+    line: TestClient, client: TestClient, club: dict[str, Any], sent: Sent
+) -> None:
+    organizer = club["organizer_token"]
+
+    _deliver(line, _event(organizer, "小明請假"))
+    [(_, [card])] = sent
+    before = _on_leave(client, club)
+    _deliver(line, _press(organizer, _button(card, "確認為小明請假")))
+
+    assert words(card)[1] == "確認為小明請假"
+    assert before == []
+    assert _on_leave(client, club) == ["小明"]
+    assert words(sent[1][1][0])[1] == "已為小明請假"
+
+
+def test_a_member_cannot_record_leave_for_somebody_else(
+    line: TestClient, client: TestClient, club: dict[str, Any], sent: Sent
+) -> None:
+    organizer, member = club["organizer_token"], club["小華"]["token"]
+    _deliver(line, _event(organizer, "小明請假"))
+    confirm = _button(sent[0][1][0], "確認為小明請假")
+
+    _deliver(line, _event(member, "小明請假"), _press(member, confirm))
+
+    assert "確認為小明請假" not in str(sent[1:])
+    assert _on_leave(client, club) == []
+
+
+def test_a_button_about_somebody_else_does_not_name_them_to_a_member(
+    line: TestClient, club: dict[str, Any], sent: Sent
+) -> None:
+    plan = Plan(Action.CANCEL_LEAVE, club["game"], (club["小明"]["id"],))
+    data = Button(Step.SHOW, plan).packed()
+
+    _deliver(line, _press(club["小華"]["token"], data))
+    _deliver(line, _press(club["organizer_token"], data))
+
+    [(_, [to_member]), (_, [to_organizer])] = sent
+    assert "小明" not in str(to_member)
+    assert "本場沒有小明的請假紀錄。" in words(to_organizer)
+
+
+def test_who_still_owes_is_shown_to_the_organizer_alone(
+    line: TestClient, club: dict[str, Any], sent: Sent
+) -> None:
+    _deliver(line, _event(club["小明"]["token"], "誰還沒繳"))
+    _deliver(line, _event(club["organizer_token"], "誰還沒繳"))
+
+    [(_, [refused]), (_, [owing])] = sent
+    assert "僅管理員可以查看。" in words(refused)
+    assert "小華" not in str(refused)
+    assert words(owing)[1] == "未繳名單"
+    assert {"小明", "小華", "小強", "$225"} <= set(words(owing))
+
+
 def test_a_stranger_is_told_how_to_join_and_no_model_is_asked(
     line: TestClient, sent: Sent, monkeypatch: pytest.MonkeyPatch
 ) -> None:

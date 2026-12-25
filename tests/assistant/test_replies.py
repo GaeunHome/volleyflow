@@ -416,6 +416,142 @@ def test_a_card_shown_again_says_the_roster_has_changed() -> None:
     assert words(again)[2] == "名單已有異動，請重新確認。"
 
 
+def test_a_change_for_somebody_else_says_whose_it_is() -> None:
+    outcome = Outcome(
+        Action.LEAVE,
+        NIGHT,
+        ((Move.AWAY, "小華"),),
+        ((Money.REFUND_IF_COVERED, ""),),
+        whose="小華",
+    )
+
+    confirm = replies.confirm_card(outcome, CONFIRM, TODAY)
+    done = replies.done_card(outcome, TODAY)
+
+    assert words(confirm)[1] == "確認為小華請假"
+    assert "確認為小華請假" in actions(confirm)
+    assert words(done)[1] == "已為小華請假"
+
+
+# --- Who has not paid ---------------------------------------------------
+
+
+@pytest.fixture
+def owing(client: TestClient) -> dict[str, Any]:
+    """Two fixed members, one of whom has paid; and three drop-ins: one who
+    has not paid for a night played, one who has, and one whose night is
+    still to come.
+    """
+    today = _today_in_taiwan()
+    played, coming = (today - timedelta(days=7), today + timedelta(days=7))
+    club = create_club(client, "週二排球")
+    fixed = [_member(client, club, name) for name in ("小明", "小華")]
+    season = start_season(
+        client,
+        club_id=club["id"],
+        member_names=["小明", "小華"],
+        game_dates=[played.isoformat(), coming.isoformat()],
+        game_start_time="20:00",
+        total_venue_cost="4000",
+        capacity=10,
+        minimum_roster=1,
+    )
+    guests = {}
+    for name, game in (("沒付", 0), ("付了", 0), ("下週", 1)):
+        response = client.post(
+            "/drop-ins",
+            json={"player_name": name, "game_id": season["games"][game]["id"]},
+        )
+        assert response.is_success, response.text
+        guests[name] = response.json()["player_id"]
+    for player, amount, night in (
+        (fixed[1]["id"], "400", None),
+        (guests["付了"], "200", season["games"][0]["id"]),
+    ):
+        response = client.post(
+            f"/clubs/{club['id']}/players/{player}/payments",
+            json={"amount": amount, "season_id": season["id"], "game_id": night},
+        )
+        assert response.is_success, response.text
+    return {**club, "season": season["id"], "fixed": fixed}
+
+
+def _organizer(client: TestClient, db: Session) -> PlayerRow:
+    token = client.headers["Authorization"].removeprefix("Bearer ")
+    return db.query(PlayerRow).filter_by(line_user_id=token).one()
+
+
+def test_an_organizer_is_told_who_still_owes_and_for_what(
+    client: TestClient, db_session: Session, owing: dict[str, Any]
+) -> None:
+    me = _organizer(client, db_session)
+
+    [club] = views.clubs_i_run(db_session, me)
+    found = views.unpaid(db_session, me, club)
+
+    # A night still to come is paid for on the night.
+    assert [(debt.name, debt.amount) for debt in found.fees] == [("小明", 400)]
+    assert [(debt.name, debt.amount) for debt in found.nights] == [("沒付", 200)]
+    assert words(replies.unpaid_card([found]))[:7] == [
+        "週二排球",
+        "未繳名單",
+        "2 人",
+        "$600",
+        "季費 1",
+        "小明",
+        "$400",
+    ]
+
+
+def test_the_figures_are_the_ones_the_app_shows(
+    client: TestClient, db_session: Session, owing: dict[str, Any]
+) -> None:
+    me = _organizer(client, db_session)
+
+    found = views.unpaid(db_session, me, views.clubs_i_run(db_session, me)[0])
+
+    shown = {
+        balance["player_id"]: -Decimal(balance["through_season"])
+        for balance in client.get(
+            f"/clubs/{owing['id']}/balances", params={"season_id": owing["season"]}
+        ).json()
+    }
+    unpaid, paid = (member["id"] for member in owing["fixed"])
+    assert shown[unpaid] == found.fees[0].amount
+    assert shown[paid] == 0
+
+
+def test_a_club_that_has_been_paid_in_full_says_so() -> None:
+    card = replies.unpaid_card([views.Unpaid(views.MyClub(1, "週二排球"), (), ())])
+
+    assert words(card) == ["週二排球", "未繳名單", "全部已收"]
+
+
+def test_who_owes_is_refused_to_anybody_but_the_organizer(
+    db_session: Session, owing: dict[str, Any]
+) -> None:
+    member = db_session.get_one(PlayerRow, owing["fixed"][1]["id"])
+    club = views.my_clubs(db_session, member.id)[0]
+
+    with pytest.raises(HTTPException) as refused:
+        views.unpaid(db_session, member, club)
+
+    assert refused.value.status_code == 403
+    assert views.clubs_i_run(db_session, member) == []
+    assert views.people_i_run(db_session, member) == []
+
+
+def test_an_organizer_can_act_for_everybody_in_the_club_fixed_members_first(
+    client: TestClient, db_session: Session, owing: dict[str, Any]
+) -> None:
+    me = _organizer(client, db_session)
+
+    names = views.people_i_run(db_session, me)
+
+    assert names[:2] == ["小明", "小華"]
+    assert set(names[2:]) == {"沒付", "付了", "下週"}
+
+
 # --- Asking, and saying no ----------------------------------------------
 
 
@@ -483,6 +619,31 @@ def test_the_menu_says_only_what_needs_no_model_to_be_understood(
         f"{said}請假，小明代打": Asked(Action.SUBSTITUTE, game=1, substitute="小明"),
         f"{said}有誰會來": Asked(Action.ROSTER, game=1),
     }
+
+
+def test_an_organizer_is_shown_what_only_they_can_ask() -> None:
+    menu = replies.menu_card(NIGHT.day, TODAY, somebody="小華")
+    games = [Listed(NIGHT.day, NIGHT.when, NIGHT.club)]
+
+    assert "「小華下週二請假」" in words(menu)
+    assert list(actions(menu))[-1] == "未繳名單"
+    assert read_request("小華下週二請假", TODAY, games, ["小華"]) == Asked(
+        Action.LEAVE, game=1, myself=False, people=("小華",)
+    )
+    assert "未繳名單" not in actions(replies.menu_card(NIGHT.day, TODAY))
+
+
+def test_a_refusal_about_somebody_else_does_not_speak_of_the_reader() -> None:
+    for refused in (
+        RefusedError(Reason.NOT_FIXED),
+        RefusedError(Reason.NO_LEAVE_AHEAD),
+        RefusedError(Reason.NO_LEAVE),
+        "This player already has an absence recorded for this game",
+        "Player is not a fixed member of this season",
+    ):
+        assert "小華" in replies.reason_for(refused, "小華")
+        assert "您" not in replies.reason_for(refused, "小華")
+        assert "您" in replies.reason_for(refused)
 
 
 def test_a_refusal_names_the_game_and_what_else_can_be_done() -> None:
@@ -566,12 +727,18 @@ def test_no_card_is_beyond_what_line_accepts() -> None:
     club = views.MyClub(1, longest.club)
     waiting = views.MyGame(longest, views.Standing.QUEUED, 9)
     games = [waiting] * views._GAMES_SHOWN
+    debts = (views.Debt(name, Decimal(99999), f"{name}、{name}等"),) * 30
+    owed = views.Unpaid(club, debts, debts)
     cards = [
         replies.menu_card(date(2031, 12, 30), TODAY),
         replies.no_club_card(),
         replies.roster_card(roster, TODAY, another),
         replies.games_card([(club, games)] * 30, TODAY),
         replies.balance_card([(club, Decimal(-99999))] * 30),
+        replies.unpaid_card([owed]),
+        replies.unpaid_card([owed] * 2),
+        replies.unpaid_card([owed] * 30),
+        replies.menu_card(date(2031, 12, 30), TODAY, somebody=name),
         replies.choices_card(Which.SEVERAL, [(plan, longest)] * 5, TODAY),
         *(
             replies.refusal_card(
@@ -581,7 +748,7 @@ def test_no_card_is_beyond_what_line_accepts() -> None:
         ),
     ]
     for action in CHANGES:
-        outcome = Outcome(action, longest, everybody, fees)
+        outcome = Outcome(action, longest, everybody, fees, whose=name)
         cards.append(
             replies.confirm_card(outcome, confirm, TODAY, another, changed_since=True)
         )

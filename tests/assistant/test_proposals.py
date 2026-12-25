@@ -35,7 +35,7 @@ from volleyflow.assistant.proposals import (
 )
 from volleyflow.assistant.requests import Action, Asked, Which
 from volleyflow.assistant.views import games_to_choose_from
-from volleyflow.db.models import Base, PlayerRow
+from volleyflow.db.models import Base, ClubMemberRow, PlayerRow
 
 DATES = ["2031-08-19", "2031-08-26"]
 
@@ -57,6 +57,7 @@ class Club:
         self.engine = engine
         self.id: int = create_club(client, name)["id"]
         self.organizer = {"Authorization": client.headers["Authorization"]}
+        self.organizer_id = self._id_of_the_organizer()
         self.people = people or {
             name: identify(client, name)
             for name in ("王小明", "陳小華", "林大同", "臨打")
@@ -75,6 +76,15 @@ class Club:
         )
         self.season_id: int = started["id"]
         self.games: list[int] = [game["id"] for game in started["games"]]
+
+    def _id_of_the_organizer(self) -> int:
+        token = self.organizer["Authorization"].removeprefix("Bearer ")
+        with Session(self.engine) as db:
+            return db.query(PlayerRow).filter_by(line_user_id=token).one().id
+
+    def organizer_asks(self, asked: Asked, *, keep: bool = False) -> Outcome:
+        self.people["管理員"] = {"id": self.organizer_id}
+        return self.asks("管理員", asked, keep=keep)
 
     def joins(self, name: str) -> dict[str, Any]:
         person = identify(self.client, name)
@@ -456,6 +466,98 @@ def test_a_club_with_no_game_to_come_is_not_the_members_doing(
         assert refused.value.reason is Reason.NO_GAMES
 
 
+# --- An organizer, for somebody else ------------------------------------
+
+
+def _for(name: str, action: Action, **parts: Any) -> Asked:
+    return Asked(action, myself=False, people=(name,), **parts)
+
+
+def test_an_organizer_can_record_somebody_elses_leave_and_take_it_back(
+    club: Club,
+) -> None:
+    club.signs_up("訪客甲", "訪客乙")
+
+    away = club.organizer_asks(_for("小華", Action.LEAVE), keep=True)
+    back = club.organizer_asks(_for("小華", Action.CANCEL_LEAVE), keep=True)
+
+    assert (away.whose, away.night.game_id) == ("陳小華", club.games[0])
+    assert away.moves == ((Move.AWAY, "陳小華"), (Move.TAKES_FREED_PLACE, "訪客乙"))
+    assert (back.whose, back.action) == ("陳小華", Action.CANCEL_LEAVE)
+    assert back.moves == ((Move.BACK, "陳小華"), (Move.RETURNS_TO_QUEUE, "訪客乙"))
+
+
+def test_an_organizer_can_name_who_stands_in_for_somebody(club: Club) -> None:
+    club.signs_up("訪客甲", game=1)
+
+    outcome = club.organizer_asks(
+        _for("陳小華", Action.SUBSTITUTE, game=1, substitute="訪客甲")
+    )
+
+    assert outcome.whose == "陳小華"
+    assert outcome.moves == ((Move.AWAY, "陳小華"), (Move.STANDS_IN, "訪客甲"))
+
+
+def test_somebody_not_coming_who_only_signed_up_has_their_signup_cancelled(
+    club: Club,
+) -> None:
+    club.signs_up("訪客甲")
+
+    outcome = club.organizer_asks(_for("訪客甲", Action.LEAVE))
+
+    assert (outcome.action, outcome.whose) == (Action.CANCEL_SIGNUP, None)
+    assert outcome.moves == ((Move.LEAVES_COURT, "訪客甲"),)
+
+
+@pytest.mark.parametrize("action", [Action.LEAVE, Action.CANCEL_LEAVE])
+def test_nobody_but_the_organizer_can_change_somebody_elses_leave(
+    club: Club, action: Action
+) -> None:
+    club.organizer_asks(_for("陳小華", Action.LEAVE, game=2), keep=True)
+    before = club.records()
+    plan = Plan(action, club.games[1], (club.people["陳小華"]["id"],))
+
+    with pytest.raises(RefusedError) as refused:
+        club.asks("王小明", _for("陳小華", action))
+    # Nor with a button that carries it: the app's own check is behind both.
+    with HeldSession(club.engine) as db, pytest.raises(HTTPException) as forbidden:
+        carry_out(db, db.get_one(PlayerRow, club.people["王小明"]["id"]), plan)
+
+    assert refused.value.reason is Reason.SOMEBODY_ELSES_LEAVE
+    assert forbidden.value.status_code == 403
+    assert club.records() == before
+
+
+def test_leave_is_taken_for_one_person_at_a_time(club: Club) -> None:
+    for asked in (
+        Asked(Action.LEAVE, myself=False, people=("王小明", "陳小華")),
+        Asked(Action.LEAVE, myself=True, people=("陳小華",)),
+    ):
+        with pytest.raises(RefusedError) as refused:
+            club.organizer_asks(asked)
+
+        assert refused.value.reason is Reason.ONE_AT_A_TIME
+
+
+def test_an_organizer_acts_only_in_the_clubs_they_organize(
+    two_clubs: tuple[Club, Club],
+) -> None:
+    """The other club has the same people and another organizer."""
+    club, other = two_clubs
+    join_club(club.client, other.id, club.organizer, approve_as=other.organizer)
+
+    away = club.organizer_asks(_for("陳小華", Action.LEAVE))
+    others = club.is_offered_instead(
+        "管理員", Plan(Action.LEAVE, club.games[0], (club.people["陳小華"]["id"],))
+    )
+
+    assert away.night.game_id == club.games[0]
+    assert others == [club.games[1]]
+
+
+# --- Names ---------------------------------------------------------------
+
+
 def test_a_member_may_write_their_own_name(club: Club) -> None:
     asked = Asked(Action.LEAVE, myself=False, people=("小明",))
 
@@ -483,23 +585,27 @@ def test_nobody_can_be_signed_up_who_has_an_account_of_their_own(club: Club) -> 
             club.asks("王小明", asked)
 
 
-def test_the_deadline_holds_everybody_the_organizer_too(
+def test_the_deadline_holds_everybody_for_themselves_the_organizer_too(
     client: TestClient, sqlite_engine: Engine, db_session: Session
 ) -> None:
     tomorrow = datetime.now(UTC).date() + timedelta(days=1)
     club = Club(client, sqlite_engine)
     client.patch(f"/games/{club.games[0]}", json={"date": tomorrow.isoformat()})
     client.patch(f"/seasons/{club.season_id}", json={"change_deadline_hours": 240})
-    client.put(
-        f"/clubs/{club.id}/members/{club.people['王小明']['id']}/role",
-        json={"role": "organizer"},
+    membership = db_session.get_one(
+        ClubMemberRow, {"club_id": club.id, "player_id": club.people["王小明"]["id"]}
     )
+    membership.role = "organizer"
+    db_session.commit()
 
     # The game past its deadline is still the one meant.
     with pytest.raises(RefusedError) as refused:
         club.asks("王小明", Asked(Action.LEAVE))
+    # What somebody else has told the organizer can still be recorded.
+    told = club.asks("王小明", _for("陳小華", Action.LEAVE))
 
     assert refused.value.reason is Reason.PAST_DEADLINE
+    assert told.night.game_id == club.games[0]
 
 
 def test_only_the_readers_own_clubs_games_can_be_chosen(

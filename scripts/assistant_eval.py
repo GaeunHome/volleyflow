@@ -122,12 +122,20 @@ def report(
         right = n - sum(missed[kind] for kind in kinds)
         return f"{right}/{n} ({right / n:.0%})" if n else "none"
 
+    # An unseen message is counted and not quoted: whoever reads it and then
+    # changes a rule has spoiled the set.
+    unread = [message for message, _ in wrong if message["set"] == "unseen"]
     lines = [
         f"{name}: median {median(seconds) * 1000:.0f} ms",
         f"  everyday {share(set(asked) - _UNUSUAL)}",
         f"  unusual  {share(set(asked) & _UNUSUAL)}",
         *(f"  {kind:<12}{n - missed[kind]}/{n}" for kind, n in asked.items()),
-        *(f"  {mistake} <- {message['message']}" for message, mistake in wrong),
+        *(
+            f"  {mistake} <- {message['message']}"
+            for message, mistake in wrong
+            if message["set"] != "unseen"
+        ),
+        *([f"  and {len(unread)} unseen, not quoted"] if unread else []),
     ]
     return "\n".join(lines)
 

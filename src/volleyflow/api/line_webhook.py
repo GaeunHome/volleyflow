@@ -130,17 +130,24 @@ def _reply_to_text(line_user_id: str, text: str) -> _Reply:
         if me is None or not views.my_clubs(db, me.id):
             return replies.no_club_card()
         nights = views.games_to_choose_from(db, me.id)
+        known = views.people_i_run(db, me)
     # Between the two sessions: a model may take seconds, and no database
     # connection should wait on it.
     asked = read_request(
         text,
         today,
         [Listed(night.day, night.when, night.club) for night in nights],
+        known,
     )
     logger.info("Answering a message: %s", asked.action)
     if asked.action in (Action.OTHER, Action.HELP):
         example = nights[0].day if nights else today
-        return replies.menu_card(example, today, understood=asked.action is Action.HELP)
+        return replies.menu_card(
+            example,
+            today,
+            understood=asked.action is Action.HELP,
+            somebody=known[0] if known else None,
+        )
     with _holding() if asked.action in proposals.CHANGES else _reading() as db:
         me = _player(db, line_user_id)
         assert me is not None
@@ -151,12 +158,19 @@ def _reply_to_text(line_user_id: str, text: str) -> _Reply:
             )
         if asked.action is Action.BALANCE:
             return replies.balance_card(views.my_balances(db, me.id))
+        if asked.action is Action.UNPAID:
+            mine = views.clubs_i_run(db, me)
+            if not mine:
+                refusal = RefusedError(proposals.Reason.ORGANIZERS_ONLY)
+                return replies.refusal_card(refusal, asked.action, today)
+            return replies.unpaid_card([views.unpaid(db, me, club) for club in mine])
         try:
             settled = proposals.settle(db, me, asked, nights)
         except RefusedError as refused:
-            return replies.refusal_card(refused, asked.action, today)
+            whose = "、".join(asked.people) or None
+            return replies.refusal_card(refused, asked.action, today, whose=whose)
         if isinstance(settled, Choices):
-            return _choices(db, settled)
+            return _choices(db, me, settled)
         return _show(db, me, settled, may_choose=asked.game is Which.UNSAID)
 
 
@@ -178,7 +192,7 @@ def _reply_to_button(line_user_id: str, data: str) -> _Reply:
                 nights = views.games_to_choose_from(db, me.id)
                 others = proposals.other_choices(db, me, plan, nights)
                 if others is not None:
-                    return _choices(db, others)
+                    return _choices(db, me, others)
         return _show(db, me, plan)
 
 
@@ -224,9 +238,10 @@ def _confirm(plan: Plan, outcome: proposals.Outcome) -> Button:
     return Button(Step.CONFIRM, plan, outcome.digest, expires)
 
 
-def _choices(db: Session, choices: Choices) -> Card:
+def _choices(db: Session, me: PlayerRow, choices: Choices) -> Card:
     nights = [(plan, views.night_of(db, plan.game_id)) for plan in choices.plans]
-    return replies.choices_card(choices.why, nights, _today_in_taiwan())
+    whose = proposals.whose_leave(db, me, choices.plans[0])
+    return replies.choices_card(choices.why, nights, _today_in_taiwan(), whose)
 
 
 def _refusal(
@@ -241,7 +256,9 @@ def _refusal(
     night: views.Night | None = views.night_of(db, plan.game_id)
     if night and night.club_id not in {c.club_id for c in views.my_clubs(db, me.id)}:
         night = None
-    return replies.refusal_card(reason, plan.action, _today_in_taiwan(), night, another)
+    whose = proposals.whose_leave(db, me, plan)
+    today = _today_in_taiwan()
+    return replies.refusal_card(reason, plan.action, today, night, another, whose)
 
 
 @contextmanager

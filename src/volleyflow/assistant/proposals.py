@@ -25,6 +25,7 @@ from volleyflow.api.routes._attendance import (
     _within_change_deadline,
 )
 from volleyflow.api.routes._money import _night_prices
+from volleyflow.api.routes._people import _runs_club
 from volleyflow.api.routes.attendance import (
     cancel_absence,
     cancel_drop_in,
@@ -84,6 +85,8 @@ class Reason(StrEnum):
     """
 
     SOMEBODY_ELSES_LEAVE = "somebody_elses_leave"
+    ONE_AT_A_TIME = "one_at_a_time"
+    ORGANIZERS_ONLY = "organizers_only"
     NO_GAMES = "no_games"
     NOT_FIXED = "not_fixed"
     FIXED_ALREADY = "fixed_already"
@@ -121,7 +124,14 @@ class Plan:
     action: Action
     game_id: int
     people: tuple[int, ...] = ()
+    """Everybody a signup is for. For leave, the one person it is for when an
+    organizer asks on their behalf, and nobody when it is the member's own.
+    """
     substitute: int | None = None
+
+    def whose(self, me: PlayerRow) -> int:
+        """Whose leave it is."""
+        return self.people[0] if self.people else me.id
 
 
 @dataclass(frozen=True)
@@ -163,6 +173,8 @@ class Outcome:
     night: Night
     moves: tuple[tuple[Move, str], ...]
     money: tuple[tuple[Money, str], ...] = ()
+    whose: str | None = None
+    """Whose leave it is, when that is not the person asking."""
 
     @property
     def digest(self) -> str:
@@ -256,34 +268,39 @@ def _plan_for(
 ) -> Plan:
     if action is Action.ROSTER:
         return Plan(action, night.game_id)
-    if not asked.people:
-        action = _as_they_stand(db, me, action, night)
     substitute = None
     if asked.substitute is not None:
         substitute = _person(db, night.club_id, asked.substitute).id
-    people: list[int] = []
     named = [_person(db, night.club_id, name).id for name in asked.people]
-    if action in (Action.SIGN_UP, Action.CANCEL_SIGNUP):
-        people = [me.id, *named] if asked.myself else named
-    elif any(player != me.id for player in named):
-        # People do write their own name, so a name alone is not a refusal.
-        raise RefusedError(Reason.SOMEBODY_ELSES_LEAVE)
-    return Plan(action, night.game_id, tuple(dict.fromkeys(people)), substitute)
+    people = tuple(dict.fromkeys([me.id, *named] if asked.myself else named))
+    if me.id in named and len(named) == 1:
+        # People do write their own name.
+        people = (me.id,)
+    organizes = _runs_club(db, night.club_id, me)
+    if len(people) == 1 and (people[0] == me.id or organizes):
+        action = _as_they_stand(db, people[0], action, night)
+    if action not in (Action.SIGN_UP, Action.CANCEL_SIGNUP):
+        if people == (me.id,):
+            people = ()
+        elif not organizes:
+            raise RefusedError(Reason.SOMEBODY_ELSES_LEAVE)
+        elif len(people) > 1:
+            raise RefusedError(Reason.ONE_AT_A_TIME)
+    return Plan(action, night.game_id, people, substitute)
 
 
-def _as_they_stand(db: Session, me: PlayerRow, action: Action, night: Night) -> Action:
+def _as_they_stand(db: Session, player_id: int, action: Action, night: Night) -> Action:
     """Not coming is leave for a fixed member and a cancelled signup for
     somebody who signed up; coming is a signup, or the end of a leave. People
     say 不去了 and 我會去 for both.
     """
-    fixed = db.get(SeasonMemberRow, (_season_of(db, night.game_id).id, me.id))
     if (
         action is Action.LEAVE
-        and fixed is None
-        and _live_signup(db, me.id, night.game_id)
+        and not _is_fixed(db, player_id, night.game_id)
+        and _live_signup(db, player_id, night.game_id)
     ):
         return Action.CANCEL_SIGNUP
-    if action is Action.SIGN_UP and _live_absence(db, me.id, night.game_id):
+    if action is Action.SIGN_UP and _live_absence(db, player_id, night.game_id):
         return Action.CANCEL_LEAVE
     return action
 
@@ -293,14 +310,18 @@ def _could_be(db: Session, me: PlayerRow, plan: Plan) -> bool:
     who is on its roster counts: a game past its deadline is still the one
     meant, and saying so beats quietly choosing the week after.
     """
-    fixed = db.get(SeasonMemberRow, (_season_of(db, plan.game_id).id, me.id))
+    whose = plan.whose(me)
     match plan.action:
-        case Action.LEAVE | Action.SUBSTITUTE:
-            return fixed is not None
-        case Action.CANCEL_LEAVE:
-            return _live_absence(db, me.id, plan.game_id) is not None
+        case Action.LEAVE | Action.SUBSTITUTE | Action.CANCEL_LEAVE:
+            if whose != me.id and not _runs_club(
+                db, _season_of(db, plan.game_id).club_id, me
+            ):
+                return False
+            if plan.action is Action.CANCEL_LEAVE:
+                return _live_absence(db, whose, plan.game_id) is not None
+            return _is_fixed(db, whose, plan.game_id)
         case Action.SIGN_UP:
-            return fixed is None or me.id not in plan.people
+            return me.id not in plan.people or not _is_fixed(db, me.id, plan.game_id)
         case Action.CANCEL_SIGNUP:
             return any(_live_signup(db, p, plan.game_id) for p in plan.people)
     return True
@@ -308,7 +329,7 @@ def _could_be(db: Session, me: PlayerRow, plan: Plan) -> bool:
 
 def _already_so(db: Session, me: PlayerRow, plan: Plan) -> bool:
     if plan.action is Action.LEAVE:
-        return _live_absence(db, me.id, plan.game_id) is not None
+        return _live_absence(db, plan.whose(me), plan.game_id) is not None
     if plan.action is Action.SIGN_UP:
         return any(_live_signup(db, p, plan.game_id) for p in plan.people)
     return False
@@ -336,6 +357,11 @@ def _person(db: Session, club_id: int, name: str) -> PlayerRow:
 
 def _season_of(db: Session, game_id: int) -> SeasonRow:
     return db.query(SeasonRow).join(GameRow).filter(GameRow.id == game_id).one()
+
+
+def _is_fixed(db: Session, player_id: int, game_id: int) -> bool:
+    season_id = _season_of(db, game_id).id
+    return db.get(SeasonMemberRow, (season_id, player_id)) is not None
 
 
 def _live_absence(db: Session, player_id: int, game_id: int) -> AbsenceRow | None:
@@ -371,20 +397,24 @@ def carry_out(db: HeldSession, me: PlayerRow, plan: Plan) -> Outcome:
     """
     game = db.query(GameRow).filter(GameRow.id == plan.game_id).one()
     season = _season_of(db, plan.game_id)
-    absence = _live_absence(db, me.id, game.id)
+    signs = plan.action in (Action.SIGN_UP, Action.CANCEL_SIGNUP)
+    whose = me.id if signs else plan.whose(me)
+    absence = _live_absence(db, whose, game.id)
     names_only = plan.action is Action.SUBSTITUTE and absence is not None
     # Everybody acting for themselves is held to the deadline, the organizer
-    # too. Naming a 代打 for a leave already taken has none.
-    if not names_only and not _within_change_deadline(game, season):
+    # too. Naming a 代打 for a leave already taken has none, nor has recording
+    # somebody else's leave, which only an organizer may.
+    held = whose == me.id and not names_only
+    if held and not _within_change_deadline(game, season):
         raise RefusedError(Reason.PAST_DEADLINE, _moment(_deadline_at(game, season)))
 
     match plan.action:
         case Action.LEAVE | Action.SUBSTITUTE:
-            moves, money = _take_leave(db, me, plan, absence)
+            moves, money = _take_leave(db, me, plan, whose, absence)
         case Action.CANCEL_LEAVE:
             if absence is None:
                 raise RefusedError(Reason.NO_LEAVE)
-            moves, money = _come_back(db, me, absence)
+            moves, money = _come_back(db, me, whose, absence)
         case Action.SIGN_UP:
             moves, money = _sign_up(db, me, plan, season)
         case Action.CANCEL_SIGNUP:
@@ -396,6 +426,7 @@ def carry_out(db: HeldSession, me: PlayerRow, plan: Plan) -> Outcome:
         night=night_of(db, game.id),
         moves=tuple((move, _name(db, player)) for move, player in moves if player),
         money=tuple(money),
+        whose=whose_leave(db, me, plan),
     )
 
 
@@ -403,7 +434,7 @@ type _Did = tuple[list[tuple[Move, int | None]], list[tuple[Money, str]]]
 
 
 def _take_leave(
-    db: HeldSession, me: PlayerRow, plan: Plan, absence: AbsenceRow | None
+    db: HeldSession, me: PlayerRow, plan: Plan, whose: int, absence: AbsenceRow | None
 ) -> _Did:
     substitute = None
     if plan.substitute is not None:
@@ -416,13 +447,15 @@ def _take_leave(
         ]
         return moves, _refund(db, absence)
     taken = record_absence(
-        AbsenceCreate(player_name=me.name, game_id=plan.game_id, substitute=substitute),
+        AbsenceCreate(
+            player_name=_name(db, whose), game_id=plan.game_id, substitute=substitute
+        ),
         db,
         me,
     )
     recorded = db.query(AbsenceRow).filter(AbsenceRow.id == taken.id).one()
     moves = [
-        (Move.AWAY, me.id),
+        (Move.AWAY, whose),
         (Move.STANDS_IN, plan.substitute),
         (Move.TAKES_FREED_PLACE, taken.promoted_from_waitlist),
         (
@@ -438,11 +471,11 @@ def _refund(db: HeldSession, absence: AbsenceRow) -> list[tuple[Money, str]]:
     return [(Money.REFUND_AT_SETTLEMENT if covered else Money.REFUND_IF_COVERED, "")]
 
 
-def _come_back(db: HeldSession, me: PlayerRow, absence: AbsenceRow) -> _Did:
+def _come_back(db: HeldSession, me: PlayerRow, whose: int, absence: AbsenceRow) -> _Did:
     was_covered = _is_absence_covered(db, absence)
     back = cancel_absence(absence.id, db, me)
     return (
-        [(Move.BACK, me.id), (Move.RETURNS_TO_QUEUE, back.released_player_id)],
+        [(Move.BACK, whose), (Move.RETURNS_TO_QUEUE, back.released_player_id)],
         [(Money.REFUND_WITHDRAWN, "")] if was_covered else [],
     )
 
@@ -519,6 +552,19 @@ class _Place(NamedTuple):
 
 def _moment(at: datetime) -> str:
     return f"{at.month}/{at.day}（{WEEKDAYS[at.weekday()]}）{at:%H:%M}"
+
+
+def whose_leave(db: Session, me: PlayerRow, plan: Plan) -> str | None:
+    """The name of whoever's leave it is, when that is not `me`. Only an
+    organizer of their club can ask, so nobody else is given a name.
+    """
+    if plan.action in (Action.SIGN_UP, Action.CANCEL_SIGNUP):
+        return None
+    if plan.whose(me) == me.id or not _runs_club(
+        db, _season_of(db, plan.game_id).club_id, me
+    ):
+        return None
+    return _name(db, plan.whose(me))
 
 
 def _name(db: Session, player_id: int) -> str:
