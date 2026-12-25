@@ -17,6 +17,7 @@ nothing goes to a group.
 import logging
 import sys
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
@@ -472,13 +473,14 @@ def notify_fee_due(session: Session, season: SeasonRow, dues: list[FeeDue]) -> s
     LINE refuses is left out, so they can be sent it later.
     """
     reachable = _line_ids_for(session, [d.player_id for d in dues])
+    write = fee_notice_for(session, season)
     told: set[int] = set()
     for due in dues:
         line_user_id = reachable.get(due.player_id)
         if line_user_id is None:
             continue
         try:
-            push_to_user(line_user_id, fee_notice_text(session, season, due))
+            push_to_user(line_user_id, write(due))
             told.add(due.player_id)
         except Exception as exc:
             logger.warning("Couldn't send a fee notice (%s)", type(exc).__name__)
@@ -489,6 +491,14 @@ def fee_notice_text(session: Session, season: SeasonRow, due: FeeDue) -> str:
     """The message itself, also shown on the confirmation sheet, so the
     organizer approves exactly what is sent.
     """
+    return fee_notice_for(session, season)(due)
+
+
+def fee_notice_for(session: Session, season: SeasonRow) -> Callable[[FeeDue], str]:
+    """Writes each member's 繳費通知 for `season`. What every member's
+    notice shares, the club and the season's games, is read once here
+    rather than once a member.
+    """
     games = (
         session.query(GameRow.date)
         .filter(
@@ -498,23 +508,23 @@ def fee_notice_text(session: Session, season: SeasonRow, due: FeeDue) -> str:
         .order_by(GameRow.date)
         .all()
     )
-    body = []
+    span = []
     if games:
         first, last = games[0][0], games[-1][0]
-        body += [
+        span = [
             f"季別：{first.month}/{first.day}–{last.month}/{last.day}",
             f"共 {len(games)} 場",
             "",
         ]
-    body.append(f"本季季費：${due.fee}")
-    body.extend(_earlier_lines(due))
-    body += ["", f"應繳金額：${due.due}"]
-    return _message(
-        "繳費通知",
-        _club_name(session, season.club_id),
-        body,
-        ("帳務明細", _ledger_link(season.club_id)),
-    )
+    club = _club_name(session, season.club_id)
+    link = ("帳務明細", _ledger_link(season.club_id))
+
+    def write(due: FeeDue) -> str:
+        body = [*span, f"本季季費：${due.fee}", *_earlier_lines(due)]
+        body += ["", f"應繳金額：${due.due}"]
+        return _message("繳費通知", club, body, link)
+
+    return write
 
 
 def _ledger_link(club_id: int) -> str:

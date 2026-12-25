@@ -14,11 +14,12 @@ from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
 from datetime import date, datetime, time
 from decimal import Decimal
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import text
+from sqlalchemy import Engine, event, text
 from sqlalchemy.orm import Session
 
 from tests.api.conftest import client as _client
@@ -838,6 +839,37 @@ def test_the_fee_notice_states_the_season_the_refund_and_what_is_due(
         "帳務明細：",
         f"{_LEDGER_LINK}?club={season.club_id}",
     ]
+
+
+def test_every_members_fee_notice_reads_what_they_share_once(
+    db_session: Session, sqlite_engine: Engine
+) -> None:
+    # The confirmation sheet shows, and sending writes, one notice per
+    # member. The club and the season's games are the same in each, so a
+    # read of them per member would make a big club's sheet the slowest.
+    season = _season(db_session, club_name="晴光館")
+    for day in (7, 14):
+        db_session.add(GameRow(season_id=season.id, date=date(2026, 10, day)))
+    db_session.flush()
+    due = _due("470", "470", 2)
+
+    def statements_to_write(members: int) -> int:
+        db_session.expire_all()
+        statements: list[str] = []
+
+        def count(*_args: Any) -> None:
+            statements.append("")
+
+        event.listen(sqlite_engine, "before_cursor_execute", count)
+        try:
+            write = reminders.fee_notice_for(db_session, season)
+            texts = {write(due) for _ in range(members)}
+        finally:
+            event.remove(sqlite_engine, "before_cursor_execute", count)
+        assert texts == {reminders.fee_notice_text(db_session, season, due)}
+        return len(statements)
+
+    assert statements_to_write(5) == statements_to_write(1)
 
 
 def test_last_season_unpaid_beside_the_refund_is_its_own_line() -> None:

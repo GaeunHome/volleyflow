@@ -49,7 +49,7 @@ from volleyflow.db.models import (
 )
 from volleyflow.ledger import EntryType
 from volleyflow.notify.reminders import (
-    fee_notice_text,
+    fee_notice_for,
     notify_fee_due,
 )
 
@@ -295,13 +295,14 @@ def preview_fee_notice(
         .join(SeasonMemberRow, SeasonMemberRow.player_id == PlayerRow.id)
         .filter(SeasonMemberRow.season_id == season_id)
     }
+    write = fee_notice_for(db, season_row)
     return FeeNoticePreviewOut(
         recipients=[
             FeeNoticeRecipientOut(
                 player_id=due.player_id,
                 name=names.get(due.player_id, ""),
                 due=due.due,
-                text=fee_notice_text(db, season_row, due),
+                text=write(due),
             )
             for _, due in _fee_notice_plan(db, season_row)
         ]
