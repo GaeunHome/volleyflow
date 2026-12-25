@@ -196,7 +196,9 @@ def _run_backup_pipeline(
     cancel = f'kill -{interrupt} "$main_pid"' if interrupt else ""
     fake_tools = f"""
 RUNNER_TEMP="$PWD"
-main_pid=$BASHPID
+# The step's own shell. `$$` keeps naming it inside the pipeline's subshells,
+# and unlike $BASHPID it exists in Bash 3.2, the one macOS ships.
+main_pid=$$
 export DATABASE_URL=unrelated-database-credential
 export BACKUP_DATABASE_URL={shlex.quote(database_url)}
 BACKUP_AGE_RECIPIENT=age1qpzr
