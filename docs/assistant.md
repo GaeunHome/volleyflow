@@ -47,7 +47,11 @@ removing people are never done by chat.
    prediction written separately, which could drift from the rules.
 3. **The member presses 確認.** The change is made again and kept only if its
    outcome is the one on the card. If the last place went to somebody else
-   in between, nothing is kept and a new card is shown.
+   in between, nothing is kept and a new card is shown. A second press, or
+   LINE delivering the same press twice, meets a change already made and is
+   refused, as the app refuses a second leave. Naming the 代打 who already
+   stands in is refused the same way, because the app would take them off
+   and put them back.
 
 A card can be confirmed for ten minutes. Nothing is stored for it: the button
 carries the request, the time it expires and a digest of the outcome.

@@ -24,6 +24,7 @@ from volleyflow.api.routes._attendance import (
     _is_absence_covered,
     _within_change_deadline,
 )
+from volleyflow.api.routes._locks import _lock_game
 from volleyflow.api.routes._money import _night_prices
 from volleyflow.api.routes._people import _runs_club
 from volleyflow.api.routes.attendance import (
@@ -93,6 +94,7 @@ class Reason(StrEnum):
     NO_LEAVE_AHEAD = "no_leave_ahead"
     NO_SIGNUP_AHEAD = "no_signup_ahead"
     SUBSTITUTE_UNNAMED = "substitute_unnamed"
+    SUBSTITUTE_ALREADY = "substitute_already"
     NOBODY_BY_THAT_NAME = "nobody_by_that_name"
     SEVERAL_BY_THAT_NAME = "several_by_that_name"
     NO_LEAVE = "no_leave"
@@ -410,7 +412,7 @@ def carry_out(db: HeldSession, me: PlayerRow, plan: Plan) -> Outcome:
 
     match plan.action:
         case Action.LEAVE | Action.SUBSTITUTE:
-            moves, money = _take_leave(db, me, plan, whose, absence)
+            moves, money = _take_leave(db, me, plan, whose, absence, game, season)
         case Action.CANCEL_LEAVE:
             if absence is None:
                 raise RefusedError(Reason.NO_LEAVE)
@@ -434,12 +436,30 @@ type _Did = tuple[list[tuple[Move, int | None]], list[tuple[Money, str]]]
 
 
 def _take_leave(
-    db: HeldSession, me: PlayerRow, plan: Plan, whose: int, absence: AbsenceRow | None
+    db: HeldSession,
+    me: PlayerRow,
+    plan: Plan,
+    whose: int,
+    absence: AbsenceRow | None,
+    game: GameRow,
+    season: SeasonRow,
 ) -> _Did:
     substitute = None
     if plan.substitute is not None:
         substitute = SubstituteCreate(player_name=_name(db, plan.substitute))
     if absence is not None and substitute is not None:
+        # Naming the one already standing in takes them off and puts them
+        # back: the same moves, so a second press of the same card would
+        # pass for the first. Looked at under the game's lock, taken in the
+        # order every write takes it, so two presses at once see each other.
+        _lock_game(db, game, season)
+        standing_in = (
+            db.query(DropInRow.player_id)
+            .filter(DropInRow.covers_absence_id == absence.id, DropInRow.playing())
+            .first()
+        )
+        if standing_in is not None and standing_in.player_id == plan.substitute:
+            raise RefusedError(Reason.SUBSTITUTE_ALREADY, substitute.player_name)
         named = set_substitute(absence.id, substitute, db, me)
         moves = [
             (Move.STANDS_IN, plan.substitute),

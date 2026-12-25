@@ -36,7 +36,14 @@ from volleyflow.assistant import replies, views
 from volleyflow.assistant.proposals import Button, Plan, Step
 from volleyflow.assistant.requests import Action, Asked, Which
 from volleyflow.db.engine import database_url
-from volleyflow.db.models import PLAYING, AbsenceRow, DropInRow, PlayerRow
+from volleyflow.db.models import (
+    PLAYING,
+    AbsenceRow,
+    AuditEventRow,
+    DropInRow,
+    LedgerEntryRow,
+    PlayerRow,
+)
 
 SECRET = "test-channel-secret"
 Sent = list[tuple[str, list[Any]]]
@@ -218,6 +225,50 @@ def test_a_second_press_does_not_do_it_twice(
 
     assert "您本場已經請假。" in words(sent[2][1][0])
     assert db_session.query(AbsenceRow).count() == 1
+
+
+def test_a_second_press_naming_the_same_substitute_does_not_do_it_again(
+    line: TestClient, client: TestClient, sent: Sent, db_session: Session
+) -> None:
+    # Naming the one already standing in takes them off and puts them back:
+    # the same moves, so the same card, and a refund, a charge and the audit
+    # twice over. Here 小明's leave is already taken, with nobody waiting.
+    club = create_club(client, "週二排球")
+    me = identify(client, "小明")["token"]
+    join_club(client, club["id"], auth_headers(me))
+    season = start_season(
+        client,
+        club_id=club["id"],
+        member_names=["小明", "小強"],
+        game_dates=["2031-08-19", "2031-08-26"],
+        game_start_time="20:00",
+        total_venue_cost="900",
+        capacity=5,
+        minimum_roster=1,
+    )
+    first, later = (game["id"] for game in season["games"])
+    # 阿凱 is known to the club from another night.
+    client.post("/drop-ins", json={"player_name": "阿凱", "game_id": later})
+    client.post(
+        "/absences",
+        json={"player_name": "小明", "game_id": first},
+        headers=auth_headers(me),
+    )
+    _deliver(line, _event(me, "阿凱代打"))
+    confirm = _press(me, _button(sent[0][1][0], "確認指定代打"))
+    _deliver(line, confirm)
+    ledger, audit = (
+        db_session.query(LedgerEntryRow).count(),
+        db_session.query(AuditEventRow).count(),
+    )
+
+    _deliver(line, confirm)
+
+    assert "已指定代打" in words(sent[1][1][0])
+    assert "阿凱已是您本場的代打。" in words(sent[2][1][0])
+    assert db_session.query(LedgerEntryRow).count() == ledger
+    assert db_session.query(AuditEventRow).count() == audit
+    assert db_session.query(DropInRow).filter(DropInRow.game_id == first).count() == 1
 
 
 def test_a_card_whose_outcome_has_changed_is_shown_again_not_carried_out(

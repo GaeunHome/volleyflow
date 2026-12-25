@@ -588,6 +588,7 @@ _REASON = {
     Reason.NO_LEAVE_AHEAD: "近期場次中，沒有{who}的請假紀錄。",
     Reason.NO_SIGNUP_AHEAD: "近期場次中，沒有報名紀錄。",
     Reason.SUBSTITUTE_UNNAMED: "請一併提供代打者的姓名，例如：「1/5 請假，小明代打」。",
+    Reason.SUBSTITUTE_ALREADY: "{}已是{who}本場的代打。",
     Reason.NOBODY_BY_THAT_NAME: (
         f"球隊中查無「{{}}」。第一次參加的朋友，請至 {_APP} 報名。"
     ),
