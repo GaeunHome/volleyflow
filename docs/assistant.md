@@ -168,13 +168,19 @@ cards are drawn from the messages LINE would be sent.
 
 ## Turning it on
 
-Set these on the API and point the Messaging API channel's webhook at
-`https://<your API>/webhooks/line`. Replies do not count towards LINE's
-monthly quota of pushes.
+1. Set the variables below on the API and deploy it. The channel secret is on
+   the Messaging API channel's **Basic settings** tab.
+2. On the channel's **Messaging API** tab, set the webhook URL to
+   `https://<your API>/webhooks/line`, press **Verify**, and turn on **Use
+   webhook**.
+3. Turn off **Auto-reply messages**, or LINE's own reply comes along with
+   every answer.
+
+Replies do not count towards LINE's monthly quota of pushes.
 
 | Variable | Value |
 |---|---|
-| `VOLLEYFLOW_ASSISTANT` | `1`. Without it the address does not exist. |
+| `VOLLEYFLOW_ASSISTANT` | `developer` to try it alone: only the account in `DEVELOPER_LINE_USER_ID` is answered, and everybody else gets no reply. `1` for everybody. Anything else, and the address does not exist. |
 | `LINE_CHANNEL_SECRET` | the Messaging API channel's secret |
 | `VOLLEYFLOW_ASSISTANT_OLLAMA_URL` | optional; where Ollama answers |
 | `VOLLEYFLOW_ASSISTANT_MODEL` | optional; which of its models, instead of the default in `assistant/requests.py` |

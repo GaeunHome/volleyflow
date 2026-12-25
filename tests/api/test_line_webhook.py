@@ -54,6 +54,7 @@ def line(
     monkeypatch.setattr(line_webhook, "_reading", reading)
     monkeypatch.setattr(line_webhook, "get_engine", lambda: sqlite_engine)
     monkeypatch.setenv("LINE_CHANNEL_SECRET", SECRET)
+    monkeypatch.setenv("VOLLEYFLOW_ASSISTANT", "1")
     app = FastAPI()
     app.include_router(line_webhook.router)
     return TestClient(app)
@@ -566,6 +567,14 @@ def test_anything_but_a_private_text_is_acknowledged_and_ignored(
     assert sent == []
 
 
+def test_the_verify_button_in_lines_console_succeeds(
+    line: TestClient, sent: Sent
+) -> None:
+    # It delivers a signed body with no events, and wants a 200.
+    assert _deliver(line) == 200
+    assert sent == []
+
+
 def test_a_message_line_did_not_sign_is_refused(line: TestClient, sent: Sent) -> None:
     body = json.dumps({"events": [_event("U1", "下一場幾點？")]})
 
@@ -633,7 +642,54 @@ def test_logs_hold_the_kind_of_request_but_never_the_message_or_who_sent_it(
         assert private not in caplog.text
 
 
-@pytest.mark.parametrize(("switch", "found"), [(None, 404), ("0", 404), ("1", 401)])
+def test_while_the_developer_is_trying_it_nobody_else_gets_a_reply(
+    line: TestClient,
+    client: TestClient,
+    club: dict[str, Any],
+    sent: Sent,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    developer, member = club["小明"]["token"], club["小華"]["token"]
+    _deliver(line, _event(member, "請假"))
+    confirm = _button(sent.pop()[1][0], "確認請假")
+    monkeypatch.setenv("VOLLEYFLOW_ASSISTANT", "developer")
+    monkeypatch.setenv("DEVELOPER_LINE_USER_ID", developer)
+
+    status = _deliver(
+        line,
+        _event(member, "請假"),
+        _press(member, confirm),
+        _event("Ustranger", "你好"),
+        _event(developer, "場次", replyToken="developer-token"),
+    )
+
+    assert status == 200
+    assert [token for token, _ in sent] == ["developer-token"]
+    assert _on_leave(client, club) == []
+
+
+@pytest.mark.parametrize("developer", [None, ""])
+def test_trying_it_with_no_developer_named_opens_it_to_nobody(
+    line: TestClient,
+    club: dict[str, Any],
+    sent: Sent,
+    monkeypatch: pytest.MonkeyPatch,
+    developer: str | None,
+) -> None:
+    monkeypatch.setenv("VOLLEYFLOW_ASSISTANT", "developer")
+    monkeypatch.delenv("DEVELOPER_LINE_USER_ID", raising=False)
+    if developer is not None:
+        monkeypatch.setenv("DEVELOPER_LINE_USER_ID", developer)
+
+    _deliver(line, _event(club["小明"]["token"], "場次"), _event("", "場次"))
+
+    assert sent == []
+
+
+@pytest.mark.parametrize(
+    ("switch", "found"),
+    [(None, 404), ("0", 404), ("yes", 404), ("developer", 401), ("1", 401)],
+)
 def test_the_address_exists_only_when_switched_on(
     switch: str | None, found: int
 ) -> None:

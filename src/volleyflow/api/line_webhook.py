@@ -29,7 +29,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from volleyflow.api.error_reporting import report_unhandled_error
-from volleyflow.api.routes._people import _today_in_taiwan
+from volleyflow.api.routes._people import _today_in_taiwan, is_developer_account
 from volleyflow.assistant import proposals, replies, views
 from volleyflow.assistant.proposals import (
     Button,
@@ -48,9 +48,26 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 _PATH = "/webhooks/line"
+_SWITCH = "VOLLEYFLOW_ASSISTANT"
+_EVERYBODY = "1"
+_DEVELOPER_ONLY = "developer"
 _CONFIRM_WITHIN = timedelta(minutes=10)
 
 type _Reply = str | Card
+
+
+def is_switched_on() -> bool:
+    return os.environ.get(_SWITCH) in (_EVERYBODY, _DEVELOPER_ONLY)
+
+
+def _is_open_to(line_user_id: str) -> bool:
+    """While the assistant is being tried by the developer, everybody else
+    gets what they would without one: no reply.
+    """
+    switch = os.environ.get(_SWITCH)
+    if switch == _EVERYBODY:
+        return True
+    return switch == _DEVELOPER_ONLY and is_developer_account(line_user_id)
 
 
 @router.post(_PATH)
@@ -65,6 +82,10 @@ async def receive_line_events(
         return Response(status_code=status.HTTP_401_UNAUTHORIZED)
     for event in json.loads(body).get("events", []):
         match event:
+            case {"source": {"type": "user", "userId": str(line_user_id)}} if (
+                not _is_open_to(line_user_id)
+            ):
+                logger.info("Ignored somebody the assistant is not open to")
             case {
                 "type": "message",
                 "replyToken": str(reply_token),

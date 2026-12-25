@@ -350,5 +350,9 @@ def is_developer(player: PlayerRow) -> bool:
     `DEVELOPER_LINE_USER_ID` rather than a database role, so it cannot
     be granted through the app. Unset means nobody.
     """
+    return is_developer_account(player.line_user_id)
+
+
+def is_developer_account(line_user_id: str | None) -> bool:
     developer = os.environ.get("DEVELOPER_LINE_USER_ID")
-    return bool(developer) and player.line_user_id == developer
+    return bool(developer) and line_user_id == developer

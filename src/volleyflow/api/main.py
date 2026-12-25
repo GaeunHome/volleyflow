@@ -70,7 +70,7 @@ app.add_middleware(
 app.include_router(router)
 
 # The LINE assistant. Without the switch the address does not exist.
-if os.environ.get("VOLLEYFLOW_ASSISTANT") == "1":
+if line_webhook.is_switched_on():
     app.include_router(line_webhook.router)
 
 
